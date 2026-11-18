@@ -13,6 +13,14 @@ export const ENDPOINTS = {
   },
   request: {
     create: '/request',
+    incoming: '/request/incoming',
+    volunteers: (id: string) => `/request/${id}/volunteers`,
+    accept: (id: string) => `/request/${id}/accept`,
+    proceed: (id: string) => `/request/${id}/proceed`,
+    start: (id: string) => `/request/${id}/start`,
+    decline: (id: string) => `/request/${id}/decline`,
+    complete: (id: string) => `/request/${id}/complete`,
+    cancel: (id: string) => `/request/${id}/cancel`,
   },
   user: {
     profile: '/users/me',

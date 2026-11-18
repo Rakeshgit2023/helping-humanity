@@ -35,7 +35,11 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Helping Humanity uses your location so nearby people can help you and you can help others."
+          "locationWhenInUsePermission": "Helping Humanity uses your location so nearby people can help you and you can help others.",
+          "locationAlwaysAndWhenInUsePermission": "As a volunteer, Helping Humanity shares your location even when the app is closed, so people near you can reach you in an emergency.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ]
     ]

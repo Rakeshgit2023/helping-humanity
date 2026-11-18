@@ -64,8 +64,10 @@ export function attachInterceptors(instance: AxiosInstance): void {
     },
     async (error) => {
       if (__DEV__) {
+        const status = error.response?.status ?? 'no response';
+        const code = error.code ?? 'UNKNOWN';
         console.log(
-          `[api] ✗ ${error.config?.method?.toUpperCase()} ${error.config?.baseURL}${error.config?.url} — ${error.message}`,
+          `[api] ✗ ${error.config?.method?.toUpperCase()} ${error.config?.baseURL}${error.config?.url} — status: ${status}, code: ${code}, message: ${error.message}`,
         );
         if (error.response?.data) {
           console.log('[api] ✗ body:', JSON.stringify(error.response.data, null, 2));

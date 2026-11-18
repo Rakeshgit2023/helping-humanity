@@ -1,17 +1,24 @@
-import { Redirect, Tabs } from 'expo-router';
-import { Heart, Home, MessageCircle, User } from 'lucide-react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Redirect, Stack } from 'expo-router';
 
 import { Loading } from '@/components/ui/Loading';
 import { useLocationSharing } from '@/features/location/hooks/useLocationSharing';
+import { useRequestEvents } from '@/features/request/hooks/useRequestEvents';
+import { IncomingRequestPopup } from '@/features/volunteer/components/IncomingRequestPopup';
+import { useIncomingFeed } from '@/features/volunteer/hooks/useIncomingFeed';
 import { useAuthStore } from '@/store/authStore';
 import { brand } from '@/theme';
 
+/**
+ * Signed-in area. A Stack so the raise flow opens *on top of* the tabs and closes
+ * cleanly — as hidden tab screens they stayed mounted and could bounce back to Home.
+ */
 export default function ProtectedLayout() {
   const status = useAuthStore((state) => state.status);
-  const insets = useSafeAreaInsets();
+  const isVolunteer = useAuthStore((state) => state.user?.role === 'volunteer');
 
   useLocationSharing();
+  useRequestEvents();
+  useIncomingFeed();
 
   if (status === 'idle' || status === 'loading') {
     return <Loading />;
@@ -22,55 +29,21 @@ export default function ProtectedLayout() {
   }
 
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: brand.teal,
-        tabBarInactiveTintColor: '#9A9181',
-        tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
-        tabBarStyle: {
-          backgroundColor: '#FFFFFF',
-          borderTopColor: brand.line,
-          // grow with the device's bottom inset (home indicator / gesture bar)
-          height: 60 + insets.bottom,
-          paddingBottom: insets.bottom > 0 ? insets.bottom : 8,
-          paddingTop: 6,
-        },
-      }}
-    >
-      <Tabs.Screen
-        name="home/index"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ color, size }) => <Home size={size} color={color} />,
+    <>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: brand.paper }, // no white flash between screens
+          animation: 'slide_from_right',
         }}
-      />
-      <Tabs.Screen
-        name="impact/index"
-        options={{
-          title: 'Impact',
-          tabBarIcon: ({ color, size }) => <Heart size={size} color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="activity/index"
-        options={{
-          title: 'Activity',
-          tabBarIcon: ({ color, size }) => <MessageCircle size={size} color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="profile/index"
-        options={{
-          title: 'Profile',
-          tabBarIcon: ({ color, size }) => <User size={size} color={color} />,
-        }}
-      />
-      {/* full-screen raise flow: no tab button and no tab bar while it's open */}
-      <Tabs.Screen name="request/form" options={{ href: null, tabBarStyle: { display: 'none' } }} />
-      <Tabs.Screen name="request/flow" options={{ href: null, tabBarStyle: { display: 'none' } }} />
-      {/* reachable by route, but no tab button */}
-      <Tabs.Screen name="settings/index" options={{ href: null }} />
-    </Tabs>
+      >
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="request/form" />
+        {/* Search keeps running in the background, so no swipe-back away from it by accident */}
+        <Stack.Screen name="request/flow" options={{ gestureEnabled: false }} />
+      </Stack>
+      {/* Volunteers: "new request nearby" pops over whatever tab is open */}
+      {isVolunteer && <IncomingRequestPopup />}
+    </>
   );
 }

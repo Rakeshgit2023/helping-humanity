@@ -16,3 +16,9 @@ export function matchCategory(localId: string, categories: Category[] | undefine
   const found = pattern ? categories?.find((c) => c.isActive && pattern.test(c.name)) : undefined;
   return found ? { id: found.id, name: found.name } : null;
 }
+
+/** Reverse of matchCategory: server category name -> local UI id (icon/colour). */
+export function localCategoryId(serverName: string): string {
+  const found = Object.entries(KEYWORDS).find(([, pattern]) => pattern.test(serverName));
+  return found ? found[0] : 'animal';
+}

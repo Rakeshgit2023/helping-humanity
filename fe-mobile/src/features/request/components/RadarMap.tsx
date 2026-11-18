@@ -16,8 +16,7 @@ import Svg, { Path, Rect } from 'react-native-svg';
 
 import { brand } from '@/theme';
 
-import { RADAR_VOLUNTEERS } from '../constants/request.constants';
-import { getSearchState } from '../hooks/useSearchState';
+import type { RadarDot } from '../hooks/useSearchState';
 
 /** A ring that grows from the pin and fades out. `delay` staggers the three rings. */
 function PulseRing({ size, color, delay }: { size: number; color: string; delay: number }) {
@@ -128,14 +127,16 @@ function MapBackdrop() {
 interface RadarMapProps {
   accent: string;
   emoji: string;
-  elapsed: number;
+  /** mm:ss since the search started. */
+  clock: string;
+  /** Real volunteers, already positioned around the request pin. */
+  dots: RadarDot[];
   height?: number;
   /** Big = full-screen version: larger rings/pin and distance labels on dots. */
   big?: boolean;
 }
 
-export function RadarMap({ accent, emoji, elapsed, height = 210, big = false }: RadarMapProps) {
-  const { found, clock } = getSearchState(elapsed);
+export function RadarMap({ accent, emoji, clock, dots, height = 210, big = false }: RadarMapProps) {
   const ring = big ? 300 : 220;
   const pin = big ? 52 : 44;
 
@@ -191,11 +192,10 @@ export function RadarMap({ accent, emoji, elapsed, height = 210, big = false }: 
         </View>
       </View>
 
-      {found.map((d, i) => {
-        const person = RADAR_VOLUNTEERS[i % RADAR_VOLUNTEERS.length];
+      {dots.map((d) => {
         return (
           <Animated.View
-            key={i}
+            key={d.id}
             entering={ZoomIn.duration(450)}
             style={{
               position: 'absolute',
@@ -211,14 +211,14 @@ export function RadarMap({ accent, emoji, elapsed, height = 210, big = false }: 
                 width: 28,
                 height: 28,
                 borderRadius: 14,
-                backgroundColor: person.accent,
+                backgroundColor: d.accent,
                 borderWidth: 2,
                 borderColor: '#fff',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <Text className="text-xs font-bold text-white">{person.name[0]}</Text>
+              <Text className="text-xs font-bold text-white">{d.initial}</Text>
             </View>
             {big && (
               <View className="mt-0.5 rounded-full bg-white px-1.5">

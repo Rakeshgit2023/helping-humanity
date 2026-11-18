@@ -1,4 +1,6 @@
 import '../global.css';
+// Registers the volunteer background-location task. Must load before anything else runs.
+import '@/features/location/tasks/backgroundLocation.task';
 
 import { useEffect } from 'react';
 import { Stack } from 'expo-router';

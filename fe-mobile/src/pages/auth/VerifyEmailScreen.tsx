@@ -105,7 +105,7 @@ export default function VerifyEmailScreen() {
           {submitError ? <Text className="text-base text-clay">{submitError}</Text> : null}
 
           <Pressable
-            onPress={handleSubmit(onSubmit)}
+            onPress={() => handleSubmit(onSubmit)()}
             disabled={formState.isSubmitting}
             className={`mt-1 flex-row items-center justify-center gap-2 rounded-xl bg-teal py-4 ${
               formState.isSubmitting ? 'opacity-70' : 'active:opacity-90'

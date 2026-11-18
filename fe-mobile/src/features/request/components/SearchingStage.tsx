@@ -5,14 +5,9 @@ import Animated, { FadeIn, SlideInLeft } from 'react-native-reanimated';
 
 import { brand } from '@/theme';
 
-import {
-  CATEGORY_DEFAULTS,
-  getCategory,
-  RADAR_VOLUNTEERS,
-  SEARCH_STEPS,
-} from '../constants/request.constants';
+import { CATEGORY_DEFAULTS, getCategory } from '../constants/request.constants';
 import { useElapsed } from '../hooks/useElapsed';
-import { getSearchState } from '../hooks/useSearchState';
+import { formatClock, formatKm, getSearchState, volunteerName } from '../hooks/useSearchState';
 import type { HelpRequest } from '../types/request.types';
 import { AnimatedDots } from './AnimatedDots';
 import { RadarMap, SearchProgressBar } from './RadarMap';
@@ -21,25 +16,45 @@ interface SearchingStageProps {
   request: HelpRequest;
   onMinimize: () => void;
   onCancel: () => void;
+  onProceed: () => void;
+  /** A proceed/cancel call is in flight. */
+  busy: boolean;
+  /** Last API error (search/proceed/cancel), shown inline. */
+  error: string | null;
 }
 
-export function SearchingStage({ request, onMinimize, onCancel }: SearchingStageProps) {
+export function SearchingStage({
+  request,
+  onMinimize,
+  onCancel,
+  onProceed,
+  busy,
+  error,
+}: SearchingStageProps) {
   const cat = getCategory(request.categoryId);
   const emoji = CATEGORY_DEFAULTS[request.categoryId]?.emoji ?? '📍';
   const elapsed = useElapsed(request.searchStartedAt);
-  const { step, stepIndex, found, notified } = getSearchState(elapsed);
+  const { step, stepIndex, stepCount, radius, dots, nearby, notified, closest } =
+    getSearchState(request);
   const [confirmCancel, setConfirmCancel] = useState(false);
 
   const stats = [
     { v: String(notified), l: 'Notified' },
-    { v: String(found.length), l: 'Nearby' },
-    { v: found.length ? found[0].min : '—', l: 'Closest ETA' },
+    { v: String(nearby), l: 'Nearby' },
+    { v: closest, l: 'Closest' },
   ];
 
   return (
     <View className="flex-1 bg-white">
       <View>
-        <RadarMap accent={cat.accent} emoji={emoji} elapsed={elapsed} height={300} big />
+        <RadarMap
+          accent={cat.accent}
+          emoji={emoji}
+          clock={formatClock(elapsed)}
+          dots={dots}
+          height={300}
+          big
+        />
         <Pressable
           onPress={onMinimize}
           accessibilityLabel="Minimise"
@@ -48,7 +63,7 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
           <ChevronDown size={18} color={brand.ink} />
         </Pressable>
         <View className="absolute bottom-6 right-3 rounded-full bg-ink px-2.5 py-1">
-          <Text className="text-xs font-bold text-white">Radius {step.radius}</Text>
+          <Text className="text-xs font-bold text-white">Radius {radius}</Text>
         </View>
       </View>
       <SearchProgressBar accent={cat.accent} />
@@ -69,7 +84,7 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
         <Text className="mt-0.5 text-sm text-ink-soft">{step.sub}</Text>
 
         <View className="mt-3 flex-row gap-1.5">
-          {SEARCH_STEPS.map((_, i) => (
+          {Array.from({ length: stepCount }, (_, i) => (
             <View key={i} className="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
               <View
                 className="h-full rounded-full"
@@ -89,41 +104,42 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
         </View>
 
         <Text className="mb-2 mt-4 text-sm font-bold text-ink">Volunteers found nearby</Text>
-        {found.length === 0 && (
+        {nearby === 0 && (
           <View className="flex-row items-center gap-2 py-3">
             <ActivityIndicator size="small" color={brand.inkSoft} />
             <Text className="text-sm text-ink-soft">Scanning your area…</Text>
           </View>
         )}
         <View className="gap-2">
-          {found.slice(0, 5).map((d, i) => {
-            const p = RADAR_VOLUNTEERS[i % RADAR_VOLUNTEERS.length];
-            const viewing = elapsed >= d.at + 2;
-            const tone = viewing ? brand.leaf : brand.marigold;
+          {request.volunteers.slice(0, 5).map((v, i) => {
+            const dot = dots[i];
+            const accepted = request.accepted.some((a) => a.id === v.volunteerId);
+            const notifiedYet = request.notifiedIds.includes(v.volunteerId);
+            const tone = accepted ? brand.teal : notifiedYet ? brand.leaf : brand.marigold;
             return (
               <Animated.View
-                key={p.name}
+                key={v.volunteerId}
                 entering={SlideInLeft.duration(350)}
                 className="flex-row items-center gap-3 rounded-xl border border-line px-3 py-2"
               >
                 <View
                   className="h-9 w-9 items-center justify-center rounded-full"
-                  style={{ backgroundColor: p.accent }}
+                  style={{ backgroundColor: dot.accent }}
                 >
-                  <Text className="text-sm font-bold text-white">{p.name[0]}</Text>
+                  <Text className="text-sm font-bold text-white">{dot.initial}</Text>
                 </View>
                 <View className="flex-1">
                   <View className="flex-row items-center gap-1">
-                    <Text className="text-sm font-bold text-ink">{p.name}</Text>
+                    <Text className="text-sm font-bold text-ink">{volunteerName(v)}</Text>
                     <ShieldCheck size={12} color={brand.leaf} />
                   </View>
                   <Text className="text-xs text-ink-soft">
-                    {d.km} away · {d.min}
+                    {formatKm(v.distanceKm)} away
                   </Text>
                 </View>
                 <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: `${tone}18` }}>
                   <Text className="text-xs font-bold" style={{ color: tone }}>
-                    {viewing ? 'Viewing' : 'Notified'}
+                    {accepted ? 'Accepted' : notifiedYet ? 'Notified' : 'In range'}
                   </Text>
                 </View>
               </Animated.View>
@@ -141,6 +157,26 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
             <Text className="text-ink-soft">{request.description}</Text>
           </Text>
         </View>
+
+        {!!error && (
+          <Text className="mt-3 text-center text-xs font-semibold text-clay">{error}</Text>
+        )}
+
+        {request.accepted.length > 0 && (
+          <Text className="mt-4 text-center text-xs text-ink-soft">
+            {request.accepted.length} of {request.totalVolunteersNeeded} volunteers accepted
+          </Text>
+        )}
+        {request.accepted.length > 0 && (
+          <Pressable
+            onPress={onProceed}
+            disabled={busy}
+            className="mt-4 items-center rounded-xl bg-leaf py-3 active:opacity-90"
+            style={{ opacity: busy ? 0.6 : 1 }}
+          >
+            <Text className="text-sm font-bold text-white">Proceed with accepted volunteers</Text>
+          </Pressable>
+        )}
 
         {!confirmCancel ? (
           <View className="mt-4 flex-row gap-2">
@@ -169,9 +205,13 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
               </Pressable>
               <Pressable
                 onPress={onCancel}
+                disabled={busy}
                 className="flex-1 items-center rounded-xl bg-clay py-2.5"
+                style={{ opacity: busy ? 0.6 : 1 }}
               >
-                <Text className="text-sm font-bold text-white">Yes, cancel</Text>
+                <Text className="text-sm font-bold text-white">
+                  {busy ? 'Cancelling…' : 'Yes, cancel'}
+                </Text>
               </Pressable>
             </View>
           </Animated.View>

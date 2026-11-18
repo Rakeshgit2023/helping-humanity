@@ -1,9 +1,9 @@
 import { Pressable, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { CATEGORY_DEFAULTS, getCategory, RADAR_VOLUNTEERS } from '../constants/request.constants';
+import { CATEGORY_DEFAULTS, getCategory } from '../constants/request.constants';
 import { useElapsed } from '../hooks/useElapsed';
-import { getSearchState } from '../hooks/useSearchState';
+import { formatClock, getSearchState } from '../hooks/useSearchState';
 import type { HelpRequest } from '../types/request.types';
 import { AnimatedDots } from './AnimatedDots';
 import { RadarMap, SearchProgressBar } from './RadarMap';
@@ -18,7 +18,7 @@ export function SearchingCompact({
 }) {
   const cat = getCategory(request.categoryId);
   const elapsed = useElapsed(request.searchStartedAt);
-  const { step, found, notified } = getSearchState(elapsed);
+  const { step, dots, notified } = getSearchState(request);
 
   return (
     <View className="-mx-3 -mb-3 mt-3 overflow-hidden rounded-b-2xl border-t border-line">
@@ -26,7 +26,8 @@ export function SearchingCompact({
         <RadarMap
           accent={cat.accent}
           emoji={CATEGORY_DEFAULTS[request.categoryId]?.emoji ?? '📍'}
-          elapsed={elapsed}
+          clock={formatClock(elapsed)}
+          dots={dots}
           height={190}
         />
       </Pressable>
@@ -41,18 +42,15 @@ export function SearchingCompact({
         <Text className="mt-0.5 text-xs text-ink-soft">{step.sub}</Text>
         <View className="mt-2.5 flex-row items-center justify-between">
           <View className="flex-row">
-            {found.slice(0, 5).map((_, i) => {
-              const p = RADAR_VOLUNTEERS[i % RADAR_VOLUNTEERS.length];
-              return (
-                <View
-                  key={i}
-                  className="h-6 w-6 items-center justify-center rounded-full border-2 border-white"
-                  style={{ backgroundColor: p.accent, marginLeft: i === 0 ? 0 : -8 }}
-                >
-                  <Text className="text-[10px] font-bold text-white">{p.name[0]}</Text>
-                </View>
-              );
-            })}
+            {dots.slice(0, 5).map((d, i) => (
+              <View
+                key={d.id}
+                className="h-6 w-6 items-center justify-center rounded-full border-2 border-white"
+                style={{ backgroundColor: d.accent, marginLeft: i === 0 ? 0 : -8 }}
+              >
+                <Text className="text-[10px] font-bold text-white">{d.initial}</Text>
+              </View>
+            ))}
           </View>
           <Text className="text-xs font-semibold text-ink-soft">
             <Text className="text-ink">{notified}</Text> volunteers notified

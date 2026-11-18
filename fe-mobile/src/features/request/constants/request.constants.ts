@@ -41,36 +41,8 @@ export const CATEGORY_DEFAULTS: Record<
 
 export const MAX_PHOTOS = 2;
 
-/** The radar widens in steps; each lasts STEP_SECONDS. */
-export const SEARCH_STEPS = [
-  { text: 'Searching volunteers near you', sub: 'Looking within 1 km', radius: '1 km' },
-  { text: 'Alerting volunteers nearby', sub: 'Looking within 2 km', radius: '2 km' },
-  { text: 'Expanding search radius', sub: 'Looking within 3 km', radius: '3 km' },
-  {
-    text: 'Waiting for a volunteer to accept',
-    sub: 'Your request is live with volunteers nearby',
-    radius: '3 km',
-  },
-] as const;
-export const STEP_SECONDS = 3;
-
-/** Fake volunteers that "appear" on the radar at `at` seconds. x/y are % of the map. */
-export const RADAR_DOTS = [
-  { x: 30, y: 30, at: 0.6, km: '0.4 km', min: '3 min' },
-  { x: 72, y: 26, at: 1.8, km: '0.9 km', min: '6 min' },
-  { x: 78, y: 64, at: 3.0, km: '1.3 km', min: '8 min' },
-  { x: 22, y: 68, at: 4.4, km: '1.8 km', min: '11 min' },
-  { x: 58, y: 80, at: 5.8, km: '2.4 km', min: '14 min' },
-  { x: 44, y: 16, at: 7.2, km: '2.9 km', min: '16 min' },
-] as const;
-
-export const RADAR_VOLUNTEERS = [
-  { name: 'Anita', accent: brand.teal },
-  { name: 'Vikram', accent: brand.marigold },
-  { name: 'Kishore', accent: brand.clay },
-  { name: 'Meena', accent: brand.leaf },
-  { name: 'Sanjay', accent: brand.purple },
-];
+/** Avatar colours for volunteers on the radar, picked by list position. */
+export const VOLUNTEER_ACCENTS = [brand.teal, brand.marigold, brand.clay, brand.leaf, brand.purple];
 
 export function getCategory(id: string) {
   return CATEGORIES.find((c) => c.id === id) ?? CATEGORIES[0];
