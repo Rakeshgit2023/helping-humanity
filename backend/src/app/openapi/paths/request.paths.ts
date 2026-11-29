@@ -14,7 +14,7 @@ import { broadcastListQuerySchema } from "../../module/request/dto/broadcastList
 //   upload("image", 2)                  -> max 2 files, image types only
 //   validate(dto, "body", true)         -> at least 1 file (requireFiles)
 //   multer limits.fileSize (5 MB)       -> in upload.middleware.ts
-// If you change any of those, change them here too — the docs can't read
+// If you change any of those, change them here too ? the docs can't read
 // them from the middleware, so this is the one place that can drift.
 const MIN_FILES = 1;
 const MAX_FILES = 2;
@@ -59,7 +59,7 @@ registry.registerPath({
             category: { contentType: "application/json" },
             files: { contentType: allowedMimeTypes.image.join(", ") },
           },
-          // Category ids below are placeholders — swap in real ids from
+          // Category ids below are placeholders ? swap in real ids from
           // GET /category so "Try it out" works against your database.
           examples: {
             foodDonation: {
