@@ -3,6 +3,7 @@ import { Redirect, Stack } from 'expo-router';
 import { Loading } from '@/components/ui/Loading';
 import { useLocationSharing } from '@/features/location/hooks/useLocationSharing';
 import { useRequestEvents } from '@/features/request/hooks/useRequestEvents';
+import { useRequestStatusPoll } from '@/features/request/hooks/useRequestStatusPoll';
 import { IncomingRequestPopup } from '@/features/volunteer/components/IncomingRequestPopup';
 import { useIncomingFeed } from '@/features/volunteer/hooks/useIncomingFeed';
 import { useAuthStore } from '@/store/authStore';
@@ -19,6 +20,7 @@ export default function ProtectedLayout() {
   useLocationSharing();
   useRequestEvents();
   useIncomingFeed();
+  useRequestStatusPoll();
 
   if (status === 'idle' || status === 'loading') {
     return <Loading />;

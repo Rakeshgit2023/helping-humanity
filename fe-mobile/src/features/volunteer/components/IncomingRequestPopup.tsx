@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Bell, Clock, MapPin, User } from 'lucide-react-native';
 import { useEffect } from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, Text, Vibration, View } from 'react-native';
+import { ActivityIndicator, Image, Modal, Pressable, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -16,6 +16,7 @@ import { PriorityTag } from '@/features/request/components/Tags';
 import { brand } from '@/theme';
 import { timeAgo } from '@/utils/formatters';
 
+import { setupRequestAlerts, startRequestAlert, stopRequestAlert } from '../services/requestAlert';
 import { useVolunteerStore } from '../store/volunteerStore';
 import { describeRequest } from '../utils/summary';
 
@@ -45,7 +46,7 @@ function RingingBell({ color }: { color: string }) {
 
 /**
  * "New request nearby" pop-up for volunteers. Shown over any tab when a request
- * arrives (socket event or the 10s sync). Accept / Decline call the API directly;
+ * arrives (socket "request:new", or the catch-up after reconnect). Accept / Decline call the API directly;
  * "Later" closes it and the request stays in the Home list.
  */
 export function IncomingRequestPopup() {
@@ -55,10 +56,19 @@ export function IncomingRequestPopup() {
   const error = useVolunteerStore((s) => s.error);
   const { accept, decline, closePopup } = useVolunteerStore.getState();
 
-  // Buzz once when a new request pops.
+  // Notification permission + Android channel, once per volunteer session.
   useEffect(() => {
-    if (popupId) Vibration.vibrate([0, 250, 120, 250]);
-  }, [popupId]);
+    void setupRequestAlerts();
+  }, []);
+
+  // Ring + vibrate while the pop-up is open; stops on Accept / Decline / Later / close.
+  const title = request?.title;
+  const address = request?.address;
+  useEffect(() => {
+    if (!popupId || !title) return;
+    startRequestAlert({ id: popupId, title, address });
+    return stopRequestAlert;
+  }, [popupId, title, address]);
 
   if (!request) return null;
 
@@ -119,7 +129,9 @@ export function IncomingRequestPopup() {
                 icon={<Clock size={13} color={brand.inkSoft} />}
                 text={timeAgo(request.notifiedAt ?? request.createdAt)}
               />
-              <Meta icon={<User size={13} color={brand.inkSoft} />} text={`by ${request.requesterFirstName}`} />
+              {request.requesterFirstName && (
+                <Meta icon={<User size={13} color={brand.inkSoft} />} text={`by ${request.requesterFirstName}`} />
+              )}
             </View>
             {request.address && (
               <Text className="text-xs text-ink-soft" numberOfLines={2}>

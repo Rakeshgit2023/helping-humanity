@@ -1,7 +1,7 @@
 import { apiClient } from '@/services/api/client';
 import { ENDPOINTS } from '@/services/api/endpoints';
 
-import type { RequestSummary } from '../types/events.types';
+import type { BroadcastItem, RequestDetail, RequestSummary } from '../types/events.types';
 import type {
   HelpRequest,
   NearbyVolunteer,
@@ -82,6 +82,7 @@ async function createRequest(draft: RequestDraft): Promise<HelpRequest> {
   form.append('lat', String(draft.coords.lat));
   form.append('lng', String(draft.coords.lng));
   form.append('priority', draft.priority.toLowerCase()); // server expects normal | high | urgent
+  form.append('totalVolunteersNeeded', String(draft.totalVolunteersNeeded));
   // Only sent for blood requests — the server rejects them for every other category.
   if (draft.bloodGroup) form.append('bloodGroupNeeded', draft.bloodGroup);
   if (draft.hospitalName) form.append('hospitalName', draft.hospitalName);
@@ -106,7 +107,7 @@ async function createRequest(draft: RequestDraft): Promise<HelpRequest> {
     raisedAt: raised.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
     searchStartedAt: null,
     broadcastRadiusKm: created.broadcastRadiusKm ?? 3,
-    totalVolunteersNeeded: created.totalVolunteersNeeded ?? 1,
+    totalVolunteersNeeded: created.totalVolunteersNeeded ?? draft.totalVolunteersNeeded,
     volunteers: [],
     notifiedIds: [],
     searched: false,
@@ -122,8 +123,12 @@ async function post<T>(url: string, body?: unknown): Promise<T> {
 // ── Requester (owner of the request) ────────────────────────────────────────
 
 /** Find + notify volunteers in radius. Safe to repeat; only new volunteers get notified. */
-const findVolunteers = (id: string) =>
-  post<FindVolunteersResult>(ENDPOINTS.request.volunteers(id));
+const findVolunteers = async (id: string): Promise<FindVolunteersResult> => {
+  const { data } = await apiClient.get<ApiEnvelope<FindVolunteersResult>>(
+    ENDPOINTS.request.volunteers(id),
+  );
+  return data.data;
+};
 
 /** Go ahead with whoever has accepted so far (needs at least one). */
 const proceed = (id: string) => post<ProceedResult>(ENDPOINTS.request.proceed(id));
@@ -132,10 +137,70 @@ const cancel = (id: string) => post<CancelResult>(ENDPOINTS.request.cancel(id));
 
 // ── Volunteer ───────────────────────────────────────────────────────────────
 
-/** Open requests broadcast to me that I haven't answered yet, newest first. */
-async function listIncoming(): Promise<RequestSummary[]> {
-  const { data } = await apiClient.get<ApiEnvelope<RequestSummary[]>>(ENDPOINTS.request.incoming);
+/** GET /request/my-broadcasts — "pending" = still open for me to answer, "all" = history too. */
+async function listMyBroadcasts(status: 'pending' | 'all' = 'pending'): Promise<BroadcastItem[]> {
+  const { data } = await apiClient.get<ApiEnvelope<BroadcastItem[]>>(ENDPOINTS.request.myBroadcasts, {
+    params: { status },
+  });
   return data.data;
+}
+
+/** GET /request/{id} — full request incl. photos; for volunteers also their broadcast/assignment. */
+async function getDetail(id: string): Promise<RequestDetail> {
+  const { data } = await apiClient.get<ApiEnvelope<RequestDetail>>(ENDPOINTS.request.detail(id));
+  return data.data;
+}
+
+/**
+ * The broadcast list has no category or requester. The app always titles requests
+ * "<Category label>: <text>", so the category name is recovered from the title.
+ */
+function broadcastToSummary(b: BroadcastItem, photos: string[] = []): RequestSummary {
+  const prefix = b.title.includes(':') ? b.title.split(':')[0].trim() : b.title;
+  return {
+    id: b.requestId,
+    requesterId: null,
+    requesterFirstName: null,
+    title: b.title,
+    description: b.description,
+    categoryId: '',
+    categoryName: prefix,
+    lat: b.lat,
+    lng: b.lng,
+    address: b.address,
+    bloodGroupNeeded: b.bloodGroupNeeded,
+    hospitalName: b.hospitalName,
+    priority: b.priority,
+    status: b.requestStatus,
+    broadcastRadiusKm: 0,
+    totalVolunteersNeeded: b.totalVolunteersNeeded,
+    expiresAt: b.expiresAt,
+    createdAt: b.createdAt,
+    photos,
+    distanceKm: b.distanceKm,
+    notifiedAt: b.notifiedAt,
+  };
+}
+
+/** Photos per request id — fetched once from the detail endpoint, they never change. */
+const photoCache = new Map<string, string[]>();
+
+async function photosFor(id: string): Promise<string[]> {
+  const cached = photoCache.get(id);
+  if (cached) return cached;
+  try {
+    const photos = (await getDetail(id)).photos;
+    photoCache.set(id, photos);
+    return photos;
+  } catch {
+    return []; // a missing photo must never hide the request
+  }
+}
+
+/** Open requests broadcast to me that I haven't answered yet, newest first, with photos. */
+async function listIncoming(): Promise<RequestSummary[]> {
+  const items = await listMyBroadcasts('pending');
+  return Promise.all(items.map(async (b) => broadcastToSummary(b, await photosFor(b.requestId))));
 }
 
 /** The server checks the volunteer is still inside the broadcast radius. */
@@ -155,6 +220,10 @@ export const requestService = {
   proceed,
   cancel,
   listIncoming,
+  listMyBroadcasts,
+  getDetail,
+  broadcastToSummary,
+  photosFor,
   accept,
   start,
   decline,

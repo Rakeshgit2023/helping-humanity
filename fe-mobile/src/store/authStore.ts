@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { STORAGE_KEYS } from '@/constants/config';
 import { authService } from '@/features/auth/services/auth.service';
 import type { AuthUser, LoginPayload, RegisterPayload } from '@/features/auth/types/auth.types';
+import { setOnSessionExpired } from '@/services/api/interceptors';
 import { secureStorage } from '@/services/storage/secureStorage';
 import { toAppError } from '@/utils/errorHandler';
 
@@ -34,7 +35,7 @@ async function clearSession(): Promise<void> {
   await secureStorage.removeItem(STORAGE_KEYS.user);
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   status: 'idle',
   error: null,
@@ -85,12 +86,26 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: async () => {
-    try {
-      await authService.logout();
-    } catch {
-      // Ignore network failures during logout; local session is cleared regardless.
-    }
+    // Already logged out (double tap, or two logout buttons) — nothing to do.
+    if (get().status === 'unauthenticated') return;
+
+    // Log out locally first so the UI responds instantly, even on a slow/cold backend.
+    const accessToken = await secureStorage.getItem(STORAGE_KEYS.accessToken);
     await clearSession();
     set({ user: null, status: 'unauthenticated', error: null });
+
+    if (!accessToken) return;
+    try {
+      await authService.logout(accessToken);
+    } catch {
+      // Ignore: an expired token / network failure doesn't matter, local session is gone.
+    }
   },
 }));
+
+// When a token refresh fails, the interceptor has already wiped the tokens — mirror that here.
+setOnSessionExpired(() => {
+  if (useAuthStore.getState().status === 'authenticated') {
+    useAuthStore.setState({ user: null, status: 'unauthenticated', error: null });
+  }
+});

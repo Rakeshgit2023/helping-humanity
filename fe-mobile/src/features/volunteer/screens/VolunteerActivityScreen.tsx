@@ -9,7 +9,7 @@ import { PriorityTag, StatusPill } from '@/features/request/components/Tags';
 import { brand } from '@/theme';
 
 import { useVolunteerStore } from '../store/volunteerStore';
-import { describeRequest, openDirections } from '../utils/summary';
+import { describeRequest, openDirections, requesterName } from '../utils/summary';
 
 export function VolunteerActivityScreen() {
   const { job, busy, error, notice, start, complete, dropOut, clearJob, clearMessages } =
@@ -35,7 +35,7 @@ export function VolunteerActivityScreen() {
   const confirmDropOut = () =>
     Alert.alert(
       'Drop out of this job?',
-      `${r.requesterFirstName} will be told, and the request may be sent to other volunteers.`,
+      `${requesterName(r)} will be told, and the request may be sent to other volunteers.`,
       [
         { text: 'Keep it', style: 'cancel' },
         { text: 'Drop out', style: 'destructive', onPress: () => dropOut() },
@@ -73,10 +73,10 @@ export function VolunteerActivityScreen() {
 
           <View className="mt-2 flex-row items-center gap-3 rounded-xl p-3" style={{ backgroundColor: cat.soft }}>
             <View className="h-10 w-10 items-center justify-center rounded-full bg-ink">
-              <Text className="font-bold text-white">{r.requesterFirstName[0]?.toUpperCase()}</Text>
+              <Text className="font-bold text-white">{requesterName(r, '?')[0]?.toUpperCase()}</Text>
             </View>
             <View className="flex-1">
-              <Text className="text-sm font-bold text-ink">{r.requesterFirstName}</Text>
+              <Text className="text-sm font-bold text-ink">{requesterName(r, 'Requester')}</Text>
               <Text className="text-xs text-ink-soft">{text}</Text>
             </View>
           </View>
@@ -99,7 +99,7 @@ export function VolunteerActivityScreen() {
             <View className="mt-3 flex-row items-center gap-2 rounded-xl bg-marigold-soft px-3 py-2.5">
               <Clock size={14} color="#8a5c1e" />
               <Text className="flex-1 text-xs font-semibold" style={{ color: '#8a5c1e' }}>
-                Waiting for more volunteers, or for {r.requesterFirstName} to confirm. You can start
+                Waiting for more volunteers, or for {requesterName(r, 'the requester')} to confirm. You can start
                 once it&apos;s confirmed.
               </Text>
             </View>
@@ -154,7 +154,7 @@ export function VolunteerActivityScreen() {
           {job.status === 'completed' && (
             <View className="mt-3 items-center gap-2">
               <Text className="text-center text-sm font-semibold text-leaf">
-                Thank you! You helped {r.requesterFirstName} 🎉
+                Thank you! You helped {requesterName(r, 'someone nearby')} 🎉
               </Text>
               <DoneButton onPress={clearJob} />
             </View>

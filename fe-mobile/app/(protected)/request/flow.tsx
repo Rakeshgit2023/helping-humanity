@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
@@ -33,7 +33,13 @@ export default function RequestFlowScreen() {
   }, [stage, request, setStage]);
 
   // This screen sits on top of the tabs: close it and land on the given tab.
+  // Several things can ask to close at once (e.g. Cancel clears the request, which also
+  // trips the "empty" effect). Only the first one may pop, or the second POP_TO_TOP
+  // reaches a stack that has nothing left to pop.
+  const closing = useRef(false);
   const closeTo = useCallback((href: typeof ROUTES.home | typeof ROUTES.activity) => {
+    if (closing.current) return;
+    closing.current = true;
     setStage(null);
     if (router.canDismiss()) router.dismissAll(); // pop back to the tabs…
     router.navigate(href); // …then switch to the right tab

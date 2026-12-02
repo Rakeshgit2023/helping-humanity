@@ -68,7 +68,8 @@ export function IncomingRequestCard({
           <View className="mt-1 flex-row justify-between">
             <Text className="text-xs text-ink-soft">{distance ?? 'Near you'}</Text>
             <Text className="text-xs text-ink-soft">
-              by {request.requesterFirstName} · {timeAgo(request.notifiedAt ?? request.createdAt)}
+              {request.requesterFirstName ? `by ${request.requesterFirstName} · ` : ''}
+              {timeAgo(request.notifiedAt ?? request.createdAt)}
             </Text>
           </View>
         </View>

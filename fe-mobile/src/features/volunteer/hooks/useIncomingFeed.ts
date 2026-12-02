@@ -1,46 +1,41 @@
 import { useEffect } from 'react';
-import { AppState } from 'react-native';
 
+import { onResync } from '@/services/socket/onResync';
 import { useAuthStore } from '@/store/authStore';
 
 import { useVolunteerStore } from '../store/volunteerStore';
 
-const POLL_MS = 10_000;
-
 /**
- * Keeps the volunteer's "requests near you" list fresh: syncs now, every 10s while
- * the app is open, and whenever it comes back to the foreground. Socket events still
- * add requests instantly; this catches anything missed.
+ * Volunteer data. Realtime events (request:new / closed / cancelled / confirmed,
+ * see useRequestEvents) do the live updates. This hook only loads state ONCE:
+ * - on sign-in: restore an accepted job (the app may have been restarted mid-job);
+ * - now, and after every socket reconnect / return to foreground, catch up on
+ *   anything missed: the open job's status, or the list of pending requests.
+ * No polling.
  */
 export function useIncomingFeed() {
   const status = useAuthStore((s) => s.status);
-  const role = useAuthStore((s) => s.user?.role);
+  const isVolunteer = useAuthStore((s) => s.user?.role === 'volunteer');
   const available = useVolunteerStore((s) => s.available);
   const feedUnavailable = useVolunteerStore((s) => s.feedUnavailable);
   const hasActiveJob = useVolunteerStore(
     (s) => s.job?.status === 'accepted' || s.job?.status === 'in_progress',
   );
+  const signedInVolunteer = status === 'authenticated' && isVolunteer;
+
+  // Once per sign-in.
+  useEffect(() => {
+    if (signedInVolunteer) useVolunteerStore.getState().restoreJob();
+  }, [signedInVolunteer]);
 
   useEffect(() => {
-    if (status !== 'authenticated' || role !== 'volunteer' || !available || hasActiveJob) return;
-    if (feedUnavailable) return; // backend has no GET /request/incoming yet
-
-    const sync = () => useVolunteerStore.getState().sync();
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const start = () => {
-      sync();
-      timer ??= setInterval(sync, POLL_MS);
-    };
-    const stop = () => {
-      if (timer) clearInterval(timer);
-      timer = null;
-    };
-
-    if (AppState.currentState === 'active') start();
-    const sub = AppState.addEventListener('change', (s) => (s === 'active' ? start() : stop()));
-    return () => {
-      stop();
-      sub.remove();
-    };
-  }, [status, role, available, hasActiveJob, feedUnavailable]);
+    if (!signedInVolunteer) return;
+    const store = useVolunteerStore.getState;
+    let catchUp: (() => void) | null = null;
+    if (hasActiveJob) catchUp = () => store().refreshJob();
+    else if (available && !feedUnavailable) catchUp = () => store().sync();
+    if (!catchUp) return;
+    catchUp();
+    return onResync(catchUp);
+  }, [signedInVolunteer, available, hasActiveJob, feedUnavailable]);
 }

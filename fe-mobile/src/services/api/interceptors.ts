@@ -6,11 +6,25 @@ import { STORAGE_KEYS } from '@/constants/config';
 import { secureStorage } from '@/services/storage/secureStorage';
 import { ENDPOINTS } from '@/services/api/endpoints';
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** Don't try to refresh the token and retry on a 401 (e.g. logout). */
+    skipAuthRefresh?: boolean;
+  }
+}
+
 interface RetriableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
 }
 
 let refreshPromise: Promise<string | null> | null = null;
+
+// Registered by the auth store so a failed refresh logs the user out of the UI too
+// (a callback avoids a circular import: authStore → authService → apiClient → here).
+let onSessionExpired: (() => void) | null = null;
+export function setOnSessionExpired(handler: (() => void) | null): void {
+  onSessionExpired = handler;
+}
 
 async function refreshAccessToken(): Promise<string | null> {
   const refreshToken = await secureStorage.getItem(STORAGE_KEYS.refreshToken);
@@ -75,7 +89,12 @@ export function attachInterceptors(instance: AxiosInstance): void {
       }
       const originalRequest = error.config as RetriableRequestConfig | undefined;
 
-      if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
+      if (
+        error.response?.status === 401 &&
+        originalRequest &&
+        !originalRequest._retry &&
+        !originalRequest.skipAuthRefresh
+      ) {
         originalRequest._retry = true;
 
         refreshPromise = refreshPromise ?? refreshAccessToken();
@@ -83,10 +102,12 @@ export function attachInterceptors(instance: AxiosInstance): void {
         refreshPromise = null;
 
         if (newToken) {
-          originalRequest.headers = originalRequest.headers ?? {};
-          (originalRequest.headers as Record<string, string>).Authorization = `Bearer ${newToken}`;
+          originalRequest.headers.set('Authorization', `Bearer ${newToken}`);
           return instance(originalRequest as AxiosRequestConfig);
         }
+
+        // Refresh failed: tokens are already wiped, so drop the user back to login.
+        onSessionExpired?.();
       }
 
       return Promise.reject(error);

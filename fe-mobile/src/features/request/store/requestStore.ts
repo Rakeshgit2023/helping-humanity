@@ -12,14 +12,6 @@ import type {
 } from '../types/events.types';
 import type { AcceptedVolunteer, FlowStage, HelpRequest, RequestDraft } from '../types/request.types';
 
-/** How often to repeat POST /request/:id/volunteers while waiting. Volunteers move into range. */
-const SEARCH_REPEAT_MS = 15_000;
-
-let searchTimer: ReturnType<typeof setInterval> | null = null;
-function stopSearchLoop() {
-  if (searchTimer) clearInterval(searchTimer);
-  searchTimer = null;
-}
 
 interface RequestState {
   request: HelpRequest | null;
@@ -40,6 +32,8 @@ interface RequestState {
   cancel: () => Promise<boolean>;
   /** Clear a request that is over (completed / cancelled / expired). */
   finish: () => void;
+  /** Re-read the request's status from GET /request/{id}. */
+  refreshStatus: () => Promise<void>;
   clearActionError: () => void;
   // Realtime events from the server (see useRequestEvents)
   onAccepted: (e: AcceptedEvent) => void;
@@ -57,7 +51,6 @@ export const useRequestStore = create<RequestState>((set, get) => ({
   busy: false,
 
   raise: async (draft) => {
-    stopSearchLoop();
     set({ draft, error: null, actionError: null, request: null, stage: 'raising' });
     try {
       const request = await requestService.createRequest(draft);
@@ -75,7 +68,7 @@ export const useRequestStore = create<RequestState>((set, get) => ({
 
   setStage: (stage) => set({ stage }),
 
-  /** Raised → searching. Calls the API now, then keeps re-checking in the background. */
+  /** Raised → searching. Calls the API once; updates then arrive over the socket. */
   startSearch: () => {
     const { request } = get();
     if (!request) return;
@@ -83,12 +76,12 @@ export const useRequestStore = create<RequestState>((set, get) => ({
       request: { ...request, searchStartedAt: request.searchStartedAt ?? Date.now() },
       stage: 'searching',
     });
-    startSearchLoop(get().searchNow);
+    void get().searchNow();
   },
 
   searchNow: async () => {
     const id = get().request?.id;
-    if (!id) return stopSearchLoop();
+    if (!id) return;
     try {
       const result = await requestService.findVolunteers(id);
       const current = get().request;
@@ -107,19 +100,15 @@ export const useRequestStore = create<RequestState>((set, get) => ({
           searched: true,
         },
       });
-      if (result.request.status !== 'broadcasted') stopSearchLoop();
     } catch (error) {
       const appError = toAppError(error);
       // The server refuses to search once the request moved on ("Request is accepted, …").
       // That's the fallback if we missed the realtime event (e.g. app was in background).
       const moved = statusFromSearchError(appError.message);
       if (moved) {
-        stopSearchLoop();
         updateIfCurrent(id, (r) => ({ ...r, status: moved }));
         return;
       }
-      // Other 400s: not searchable any more. Network errors: keep trying.
-      if (appError.kind === 'validation' || appError.kind === 'auth') stopSearchLoop();
       set({ actionError: appError.message });
     }
   },
@@ -130,7 +119,6 @@ export const useRequestStore = create<RequestState>((set, get) => ({
     set({ busy: true, actionError: null });
     try {
       await requestService.proceed(request.id);
-      stopSearchLoop();
       set({ busy: false, request: { ...request, status: 'accepted' } });
       return true;
     } catch (error) {
@@ -159,17 +147,30 @@ export const useRequestStore = create<RequestState>((set, get) => ({
         }
       }
     }
-    stopSearchLoop();
     set({ request: null, draft: null, error: null, actionError: null, stage: null, busy: false });
     return true;
   },
 
   finish: () => {
-    stopSearchLoop();
     set({ request: null, draft: null, error: null, actionError: null, stage: null, busy: false });
   },
 
   clearActionError: () => set({ actionError: null }),
+
+  refreshStatus: async () => {
+    const id = get().request?.id;
+    if (!id) return;
+    try {
+      const detail = await requestService.getDetail(id);
+      updateIfCurrent(id, (r) => ({ ...r, status: detail.status }));
+      // Reopened while we weren't listening: refresh the nearby list once.
+      if (detail.status === 'broadcasted' && get().request?.searchStartedAt) {
+        void get().searchNow();
+      }
+    } catch {
+      // Offline / server asleep: the next reconnect / foreground catches up.
+    }
+  },
 
   onAccepted: (e) =>
     updateIfCurrent(e.requestId, (r) => {
@@ -188,8 +189,8 @@ export const useRequestStore = create<RequestState>((set, get) => ({
       status: e.status,
       accepted: r.accepted.filter((v) => v.id !== e.volunteerId),
     }));
-    // Reopened: the server already alerted nearby volunteers; keep searching.
-    if (e.status === 'broadcasted') startSearchLoop(get().searchNow);
+    // Reopened: the server already alerted nearby volunteers; refresh the radar once.
+    if (e.status === 'broadcasted') void get().searchNow();
   },
 
   onStarted: (e) =>
@@ -214,18 +215,11 @@ function statusFromSearchError(message: string): HelpRequest['status'] | null {
   return m ? (m[1].toLowerCase() as HelpRequest['status']) : null;
 }
 
-function startSearchLoop(searchNow: () => Promise<void>) {
-  if (searchTimer) return; // already looping (e.g. re-opened from Activity)
-  searchNow();
-  searchTimer = setInterval(searchNow, SEARCH_REPEAT_MS);
-}
-
 /** Apply an event only if it's about the request we're showing. */
 function updateIfCurrent(requestId: string, fn: (r: HelpRequest) => HelpRequest) {
   const { request } = useRequestStore.getState();
   if (!request || request.id !== requestId) return;
   const next = fn(request);
-  if (next.status !== 'broadcasted') stopSearchLoop();
   useRequestStore.setState({ request: next });
 }
 

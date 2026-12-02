@@ -41,6 +41,10 @@ export const CATEGORY_DEFAULTS: Record<
 
 export const MAX_PHOTOS = 2;
 
+/** Volunteers a requester can ask for (server limit: 1–10). */
+export const MIN_VOLUNTEERS = 1;
+export const MAX_VOLUNTEERS = 10;
+
 /** Avatar colours for volunteers on the radar, picked by list position. */
 export const VOLUNTEER_ACCENTS = [brand.teal, brand.marigold, brand.clay, brand.leaf, brand.purple];
 

@@ -6,8 +6,9 @@ export type ApiPriority = 'normal' | 'high' | 'urgent';
 /** Payload of "request:new" — everything a volunteer needs to decide. */
 export interface RequestSummary {
   id: string;
-  requesterId: string;
-  requesterFirstName: string;
+  requesterId: string | null;
+  /** Not in GET /request/my-broadcasts — null when unknown. */
+  requesterFirstName: string | null;
   title: string;
   description: string | null;
   categoryId: string;
@@ -62,4 +63,53 @@ export interface CompletedEvent {
   requestCompleted: boolean;
   status: RequestStatus;
   volunteerId: string;
+}
+
+// ── REST: GET /request/my-broadcasts, GET /request/{id} ─────────────────────
+
+export type BroadcastStatus = 'sent' | 'seen' | 'accepted' | 'declined' | 'expired';
+
+/** One row of GET /request/my-broadcasts. */
+export interface BroadcastItem {
+  broadcastId: string;
+  broadcastStatus: BroadcastStatus;
+  distanceKm: number | null;
+  notifiedAt: string;
+  requestId: string;
+  title: string;
+  description: string | null;
+  address: string | null;
+  lat: number;
+  lng: number;
+  priority: ApiPriority;
+  requestStatus: RequestStatus;
+  bloodGroupNeeded: string | null;
+  hospitalName: string | null;
+  totalVolunteersNeeded: number;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+/** GET /request/{id}. Volunteers only see requests that were broadcast to them. */
+export interface RequestDetail {
+  id: string;
+  title: string;
+  description: string | null;
+  address: string | null;
+  lat: number;
+  lng: number;
+  priority: ApiPriority;
+  status: RequestStatus;
+  bloodGroupNeeded: string | null;
+  hospitalName: string | null;
+  broadcastRadiusKm: number;
+  totalVolunteersNeeded: number;
+  expiresAt: string | null;
+  createdAt: string;
+  photos: string[];
+  isRequester: boolean;
+  /** Volunteer only: their broadcast status for this request. */
+  myBroadcastStatus: BroadcastStatus | null;
+  /** Volunteer only: set once they accepted (and not cancelled). */
+  myAssignment: { acceptedAt: string; inProgressAt: string | null } | null;
 }

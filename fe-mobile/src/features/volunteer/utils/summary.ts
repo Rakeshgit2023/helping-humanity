@@ -26,3 +26,8 @@ export function openDirections(r: Pick<RequestSummary, 'lat' | 'lng'>) {
     `https://www.google.com/maps/dir/?api=1&destination=${r.lat},${r.lng}&travelmode=driving`,
   ).catch(() => {});
 }
+
+/** Requester's first name when the server sent it, otherwise a neutral word. */
+export function requesterName(r: Pick<RequestSummary, 'requesterFirstName'>, fallback = 'The requester') {
+  return r.requesterFirstName?.trim() || fallback;
+}

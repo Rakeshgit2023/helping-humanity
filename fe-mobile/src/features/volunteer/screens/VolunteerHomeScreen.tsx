@@ -25,7 +25,7 @@ import { AvailabilityToggle } from '../components/AvailabilityToggle';
 import { IncomingRequestCard } from '../components/IncomingRequestCard';
 import { NearbyRequestRow } from '../components/NearbyRequestRow';
 import { useVolunteerStore } from '../store/volunteerStore';
-import { describeRequest } from '../utils/summary';
+import { describeRequest, requesterName } from '../utils/summary';
 
 /** Re-render every `ms` so "updated 20s ago" / "3 min ago" labels stay current. */
 function useTick(ms: number) {
@@ -113,7 +113,7 @@ export function VolunteerHomeScreen() {
         {activeJob ? (
           <ActiveJobBanner
             accent={describeRequest(activeJob.request).cat.accent}
-            requester={activeJob.request.requesterFirstName}
+            requester={requesterName(activeJob.request, 'someone nearby')}
             text={describeRequest(activeJob.request).text}
           />
         ) : !available ? (

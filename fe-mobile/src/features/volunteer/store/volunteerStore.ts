@@ -6,6 +6,8 @@ import { requestService } from '@/features/request/services/request.service';
 import type { RequestSummary } from '@/features/request/types/events.types';
 import { toAppError } from '@/utils/errorHandler';
 
+import { requesterName } from '../utils/summary';
+
 export type JobStatus = 'accepted' | 'in_progress' | 'completed' | 'cancelled';
 type Action = 'accept' | 'decline' | 'start' | 'complete' | 'dropOut';
 
@@ -40,6 +42,10 @@ interface VolunteerState {
   setAvailable: (available: boolean) => void;
   /** Refresh the incoming list from the server (source of truth). */
   sync: () => Promise<void>;
+  /** After an app restart: rebuild the accepted job from the server, if there is one. */
+  restoreJob: () => Promise<void>;
+  /** While a job is open: pick up confirmed / cancelled / completed from the server. */
+  refreshJob: () => Promise<void>;
   openPopup: (requestId: string) => void;
   closePopup: () => void;
   accept: (requestId: string) => Promise<boolean>;
@@ -134,6 +140,71 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
       }
     },
 
+    restoreJob: async () => {
+      if (get().job) return;
+      try {
+        const all = await requestService.listMyBroadcasts('all');
+        const mine = all.find(
+          (b) =>
+            b.broadcastStatus === 'accepted' &&
+            ['broadcasted', 'accepted', 'in_progress'].includes(b.requestStatus),
+        );
+        if (!mine || get().job) return;
+        const detail = await requestService.getDetail(mine.requestId);
+        if (!detail.myAssignment || get().job) return; // dropped out / not assigned any more
+        set({
+          job: {
+            request: requestService.broadcastToSummary(mine, detail.photos),
+            status: detail.myAssignment.inProgressAt ? 'in_progress' : 'accepted',
+            waitingForOthers: detail.status === 'broadcasted',
+          },
+          incoming: [],
+          popupId: null,
+        });
+      } catch {
+        // Nothing to restore, or offline — the volunteer simply sees the normal home.
+      }
+    },
+
+    refreshJob: async () => {
+      const { job } = get();
+      if (!job || !isActive(job)) return;
+      try {
+        const d = await requestService.getDetail(job.request.id);
+        const current = get().job;
+        if (!current || current.request.id !== job.request.id || !isActive(current)) return;
+        const who = requesterName(current.request);
+
+        if (d.status === 'cancelled' || d.status === 'expired' || !d.myAssignment) {
+          set({
+            job: { ...current, status: 'cancelled' },
+            notice:
+              d.status === 'expired'
+                ? 'This request expired.'
+                : d.myAssignment
+                  ? `${who} cancelled this request.`
+                  : 'You are no longer assigned to this request.',
+          });
+        } else if (d.status === 'completed') {
+          set({ job: { ...current, status: 'completed' } });
+        } else {
+          set({
+            job: {
+              ...current,
+              status: d.myAssignment.inProgressAt ? 'in_progress' : 'accepted',
+              // still collecting volunteers → the server won't allow Start yet
+              waitingForOthers: d.status === 'broadcasted',
+            },
+          });
+        }
+      } catch (error) {
+        // 404: the request is gone or no longer visible to us.
+        if (isAxiosError(error) && error.response?.status === 404) {
+          set({ job: { ...job, status: 'cancelled' }, notice: 'This request is no longer available.' });
+        }
+      }
+    },
+
     openPopup: (requestId) => set({ popupId: requestId }),
     closePopup: () => set({ popupId: null }),
 
@@ -210,7 +281,7 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
       if (job?.request.id === requestId && isActive(job)) {
         set({
           job: { ...job, status: 'cancelled' },
-          notice: `${job.request.requesterFirstName} cancelled this request.`,
+          notice: `${requesterName(job.request)} cancelled this request.`,
         });
       }
     },

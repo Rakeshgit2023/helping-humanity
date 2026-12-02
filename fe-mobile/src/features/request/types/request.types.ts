@@ -29,6 +29,8 @@ export interface RequestDraft {
   hospitalName: string | null;
   photos: RequestPhoto[];
   coords: { lat: number; lng: number };
+  /** How many volunteers the requester wants (server allows 1–10). */
+  totalVolunteersNeeded: number;
 }
 
 /** A request after the server accepted it. */
@@ -40,7 +42,7 @@ export interface HelpRequest extends RequestDraft {
   searchStartedAt: number | null; // epoch ms, drives the radar
   broadcastRadiusKm: number;
   totalVolunteersNeeded: number;
-  /** Volunteers inside the radius from the last POST /request/:id/volunteers. */
+  /** Volunteers inside the radius from the last GET /request/:id/volunteers. */
   volunteers: NearbyVolunteer[];
   /** Every volunteer id the server has notified so far (across repeated searches). */
   notifiedIds: string[];

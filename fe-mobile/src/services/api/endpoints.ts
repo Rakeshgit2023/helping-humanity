@@ -13,7 +13,8 @@ export const ENDPOINTS = {
   },
   request: {
     create: '/request',
-    incoming: '/request/incoming',
+    myBroadcasts: '/request/my-broadcasts',
+    detail: (id: string) => `/request/${id}`,
     volunteers: (id: string) => `/request/${id}/volunteers`,
     accept: (id: string) => `/request/${id}/accept`,
     proceed: (id: string) => `/request/${id}/proceed`,
