@@ -36,7 +36,12 @@ export function useRequestEvents() {
       socketClient.on<StartedEvent>(SOCKET_EVENTS.requestStarted, req.onStarted),
       socketClient.on<CompletedEvent>(SOCKET_EVENTS.requestCompleted, req.onCompleted),
       // volunteer side
-      socketClient.on<RequestSummary>(SOCKET_EVENTS.requestNew, vol.onNew),
+      // The server may send the whole request, or just { requestId }. With only the id,
+      // load the pending list once (GET /request/my-broadcasts) — that pops + rings it.
+      socketClient.on<RequestSummary | RequestIdEvent>(SOCKET_EVENTS.requestNew, (e) => {
+        if ('title' in e) vol.onNew(e);
+        else void useVolunteerStore.getState().sync();
+      }),
       socketClient.on<RequestIdEvent>(SOCKET_EVENTS.requestClosed, (e) => vol.onClosed(e.requestId)),
       socketClient.on<RequestIdEvent>(SOCKET_EVENTS.requestCancelled, (e) =>
         vol.onCancelled(e.requestId),

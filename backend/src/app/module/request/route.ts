@@ -40,7 +40,12 @@ router.post(
   "/:requestId/accept",
   isAuthenticated,
   authorize("volunteer"),
-  validate(acceptRequestDto, "params"),
+  // lat/lng body me aate hain, requestId URL me: dono ko body me milao, phir body validate karo
+  (req, _res, next) => {
+    req.body = { ...req.body, requestId: req.params.requestId };
+    next();
+  },
+  validate(acceptRequestDto, "body"),
   catchAsyncErrors(controller.acceptRequest),
 );
 
