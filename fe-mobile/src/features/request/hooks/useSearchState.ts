@@ -1,23 +1,17 @@
 import { VOLUNTEER_ACCENTS } from '../constants/request.constants';
-import type { HelpRequest, NearbyVolunteer } from '../types/request.types';
+import type { HelpRequest } from '../types/request.types';
 
 export interface RadarDot {
   id: string;
   /** % of map width / height. Request pin is at 50/50. */
   x: number;
   y: number;
-  initial: string;
   accent: string;
-  km: string;
 }
 
 const KM_PER_DEG_LAT = 110.57;
 /** The edge of the broadcast radius sits this far (% of the map) from the centre. */
 const RADIUS_SPAN_PCT = 40;
-
-export function volunteerName(v: NearbyVolunteer) {
-  return [v.firstName, v.lastName].filter(Boolean).join(' ');
-}
 
 export function formatKm(km: number) {
   return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`;
@@ -34,10 +28,14 @@ function toDots(request: HelpRequest): RadarDot[] {
     id: v.volunteerId,
     x: clamp(50 + (v.lng - lng0) * kmPerDegLng * scale),
     y: clamp(50 - (v.lat - lat0) * KM_PER_DEG_LAT * scale), // north is up
-    initial: v.firstName[0]?.toUpperCase() ?? '?',
     accent: VOLUNTEER_ACCENTS[i % VOLUNTEER_ACCENTS.length],
-    km: formatKm(v.distanceKm),
   }));
+}
+
+/** "No volunteers found yet" / "1 volunteer found" / "3 volunteers found". */
+export function volunteersFoundLabel(count: number) {
+  if (count === 0) return 'No volunteers found yet';
+  return `${count} volunteer${count === 1 ? '' : 's'} found`;
 }
 
 /** Pure function: what the search screens should show, from real API data. */

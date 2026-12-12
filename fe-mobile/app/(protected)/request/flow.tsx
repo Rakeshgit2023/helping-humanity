@@ -7,6 +7,7 @@ import { ROUTES, requestFormRoute } from '@/constants/routes';
 import { RaisedStage } from '@/features/request/components/RaisedStage';
 import { RaisingStage } from '@/features/request/components/RaisingStage';
 import { SearchingStage } from '@/features/request/components/SearchingStage';
+import type { CancelReason } from '@/features/request/constants/cancelReasons';
 import { useRequestStore } from '@/features/request/store/requestStore';
 
 /** One screen, three stages: raising → raised → searching. The store says which. */
@@ -23,6 +24,7 @@ export default function RequestFlowScreen() {
     proceed,
     cancel,
     retry,
+    clearActionError,
   } = useRequestStore();
 
   // raising → raised: wait until the server replied AND the animation had time to play.
@@ -47,9 +49,9 @@ export default function RequestFlowScreen() {
 
   const handleMinimize = useCallback(() => closeTo(ROUTES.activity), [closeTo]);
 
-  const handleCancel = useCallback(async () => {
+  const handleCancel = useCallback(async (reason?: CancelReason) => {
     // On failure the store keeps the request and exposes actionError on the screen.
-    if (await cancel()) closeTo(ROUTES.home);
+    if (await cancel(reason)) closeTo(ROUTES.home);
   }, [cancel, closeTo]);
 
   const handleProceed = useCallback(async () => {
@@ -88,7 +90,7 @@ export default function RequestFlowScreen() {
           >
             <Text className="text-base font-bold text-ink">Edit request</Text>
           </Pressable>
-          <Pressable onPress={handleCancel} className="mt-2 py-3">
+          <Pressable onPress={() => handleCancel()} className="mt-2 py-3">
             <Text className="text-sm font-semibold text-clay">Discard</Text>
           </Pressable>
         </View>
@@ -106,6 +108,7 @@ export default function RequestFlowScreen() {
             request={request}
             onMinimize={handleMinimize}
             onCancel={handleCancel}
+            onCancelOpen={clearActionError}
             onProceed={handleProceed}
             busy={busy}
             error={actionError}

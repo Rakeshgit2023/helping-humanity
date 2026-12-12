@@ -1,6 +1,7 @@
 import { apiClient } from '@/services/api/client';
 import { ENDPOINTS } from '@/services/api/endpoints';
 
+import type { CancelReason } from '../constants/cancelReasons';
 import type { BroadcastItem, RequestDetail, RequestSummary } from '../types/events.types';
 import type {
   HelpRequest,
@@ -120,6 +121,9 @@ async function post<T>(url: string, body?: unknown): Promise<T> {
   return data.data;
 }
 
+const reasonBody = (reason?: CancelReason) =>
+  reason && { reason: reason.code, reasonNote: reason.note };
+
 // ── Requester (owner of the request) ────────────────────────────────────────
 
 /** Find + notify volunteers in radius. Safe to repeat; only new volunteers get notified. */
@@ -133,7 +137,9 @@ const findVolunteers = async (id: string): Promise<FindVolunteersResult> => {
 /** Go ahead with whoever has accepted so far (needs at least one). */
 const proceed = (id: string) => post<ProceedResult>(ENDPOINTS.request.proceed(id));
 
-const cancel = (id: string) => post<CancelResult>(ENDPOINTS.request.cancel(id));
+// The reason travels in the body; the server ignores it until it gets a column for it.
+const cancel = (id: string, reason?: CancelReason) =>
+  post<CancelResult>(ENDPOINTS.request.cancel(id), reasonBody(reason));
 
 // ── Volunteer ───────────────────────────────────────────────────────────────
 
@@ -210,7 +216,8 @@ const accept = (id: string, coords: { lat: number; lng: number }) =>
 const start = (id: string) => post<StartResult>(ENDPOINTS.request.start(id));
 
 /** Declines a pending broadcast, or drops out of an accepted assignment. */
-const decline = (id: string) => post<DeclineResult>(ENDPOINTS.request.decline(id));
+const decline = (id: string, reason?: CancelReason) =>
+  post<DeclineResult>(ENDPOINTS.request.decline(id), reasonBody(reason));
 
 const complete = (id: string) => post<CompleteResult>(ENDPOINTS.request.complete(id));
 

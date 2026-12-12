@@ -18,7 +18,7 @@ export function useVolunteerActions() {
     },
   });
 
-  const decline = useMutation({ mutationFn: requestService.decline });
+  const decline = useMutation({ mutationFn: (id: string) => requestService.decline(id) });
   const start = useMutation({ mutationFn: requestService.start });
   const complete = useMutation({ mutationFn: requestService.complete });
 

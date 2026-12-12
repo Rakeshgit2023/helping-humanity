@@ -1,6 +1,7 @@
 export const APP_NAME = 'fe-mobile';
 
-export const API_TIMEOUT_MS = 15000;
+// Render's free tier sleeps when idle; the first request can take about a minute.
+export const API_TIMEOUT_MS = 70_000;
 
 export const STORAGE_KEYS = {
   accessToken: 'auth.accessToken',

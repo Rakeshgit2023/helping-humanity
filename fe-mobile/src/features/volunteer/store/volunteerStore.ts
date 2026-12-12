@@ -2,6 +2,7 @@ import { isAxiosError } from 'axios';
 import { create } from 'zustand';
 
 import { getCurrentCoords } from '@/features/location/services/getCurrentCoords';
+import type { CancelReason } from '@/features/request/constants/cancelReasons';
 import { requestService } from '@/features/request/services/request.service';
 import type { RequestSummary } from '@/features/request/types/events.types';
 import { toAppError } from '@/utils/errorHandler';
@@ -52,7 +53,7 @@ interface VolunteerState {
   decline: (requestId: string) => Promise<void>;
   start: () => Promise<void>;
   complete: () => Promise<void>;
-  dropOut: () => Promise<boolean>;
+  dropOut: (reason?: CancelReason) => Promise<boolean>;
   clearJob: () => void;
   clearMessages: () => void;
   reset: () => void;
@@ -252,11 +253,11 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
       });
     },
 
-    dropOut: async () => {
+    dropOut: async (reason) => {
       const { job } = get();
       if (!job) return false;
       return run('dropOut', job.request.id, async () => {
-        await requestService.decline(job.request.id);
+        await requestService.decline(job.request.id, reason);
         set({ job: null });
       });
     },

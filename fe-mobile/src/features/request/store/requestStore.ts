@@ -3,6 +3,7 @@ import { create } from 'zustand';
 
 import { toAppError } from '@/utils/errorHandler';
 
+import type { CancelReason } from '../constants/cancelReasons';
 import { requestService } from '../services/request.service';
 import type {
   AcceptedEvent,
@@ -29,7 +30,7 @@ interface RequestState {
   startSearch: () => void;
   searchNow: () => Promise<void>;
   proceed: () => Promise<boolean>;
-  cancel: () => Promise<boolean>;
+  cancel: (reason?: CancelReason) => Promise<boolean>;
   /** Clear a request that is over (completed / cancelled / expired). */
   finish: () => void;
   /** Re-read the request's status from GET /request/{id}. */
@@ -128,12 +129,12 @@ export const useRequestStore = create<RequestState>((set, get) => ({
   },
 
   /** Cancels on the server (if it was created), then clears local state. */
-  cancel: async () => {
+  cancel: async (reason) => {
     const { request } = get();
     if (request) {
       set({ busy: true, actionError: null });
       try {
-        await requestService.cancel(request.id);
+        await requestService.cancel(request.id, reason);
       } catch (error) {
         const appError = toAppError(error);
         // Already completed/cancelled/expired or deleted on the server: nothing to cancel,

@@ -1,4 +1,4 @@
-import { Clock } from 'lucide-react-native';
+import { Clock, User } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import Animated, {
@@ -132,7 +132,7 @@ interface RadarMapProps {
   /** Real volunteers, already positioned around the request pin. */
   dots: RadarDot[];
   height?: number;
-  /** Big = full-screen version: larger rings/pin and distance labels on dots. */
+  /** Big = full-screen version: larger rings and pin. */
   big?: boolean;
 }
 
@@ -218,13 +218,8 @@ export function RadarMap({ accent, emoji, clock, dots, height = 210, big = false
                 justifyContent: 'center',
               }}
             >
-              <Text className="text-xs font-bold text-white">{d.initial}</Text>
+              <User size={14} color="#fff" strokeWidth={2.5} />
             </View>
-            {big && (
-              <View className="mt-0.5 rounded-full bg-white px-1.5">
-                <Text className="text-[10px] font-bold text-ink">{d.km}</Text>
-              </View>
-            )}
           </Animated.View>
         );
       })}

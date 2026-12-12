@@ -1,11 +1,15 @@
-import { CheckCircle2, Clock, MapPin, Navigation, Play } from 'lucide-react-native';
-import { ActivityIndicator, Alert, Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Check, CheckCircle2, Clock, MapPin, Navigation, Play, X } from 'lucide-react-native';
+import { useState } from 'react';
+import { Image, ScrollView, Text, View } from 'react-native';
 
+import { ActionButton } from '@/components/ui/ActionButton';
 import { Banner } from '@/components/ui/Banner';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Screen } from '@/components/ui/Screen';
 import { Header } from '@/components/layout/Header';
+import { CancelReasonSheet } from '@/features/request/components/CancelReasonSheet';
 import { PriorityTag, StatusPill } from '@/features/request/components/Tags';
+import { VOLUNTEER_CANCEL_REASONS, type CancelReason } from '@/features/request/constants/cancelReasons';
 import { brand } from '@/theme';
 
 import { useVolunteerStore } from '../store/volunteerStore';
@@ -14,6 +18,8 @@ import { describeRequest, openDirections, requesterName } from '../utils/summary
 export function VolunteerActivityScreen() {
   const { job, busy, error, notice, start, complete, dropOut, clearJob, clearMessages } =
     useVolunteerStore();
+  /** Job the reason sheet is open for. An id, so it can never carry over to another job. */
+  const [cancelFor, setCancelFor] = useState<string | null>(null);
 
   if (!job) {
     return (
@@ -32,15 +38,13 @@ export function VolunteerActivityScreen() {
   const active = job.status === 'accepted' || job.status === 'in_progress';
   const isBusy = (a: string) => busy?.action === a;
 
-  const confirmDropOut = () =>
-    Alert.alert(
-      'Drop out of this job?',
-      `${requesterName(r)} will be told, and the request may be sent to other volunteers.`,
-      [
-        { text: 'Keep it', style: 'cancel' },
-        { text: 'Drop out', style: 'destructive', onPress: () => dropOut() },
-      ],
-    );
+  const openCancel = () => {
+    clearMessages();
+    setCancelFor(r.id);
+  };
+  const handleCancel = async (reason: CancelReason) => {
+    if (await dropOut(reason)) setCancelFor(null);
+  };
 
   return (
     <Screen padded={false} backgroundClassName="bg-paper">
@@ -106,111 +110,90 @@ export function VolunteerActivityScreen() {
           )}
 
           {active && (
-            <>
-              <View className="mt-3 flex-row gap-2">
-                <Pressable
+            <View className="mt-4 gap-2.5">
+              {job.status === 'accepted' ? (
+                <ActionButton
+                  label="Start helping"
+                  loadingLabel="Starting…"
+                  icon={Play}
+                  size="lg"
+                  loading={isBusy('start')}
+                  disabled={!!busy || job.waitingForOthers}
+                  onPress={start}
+                />
+              ) : (
+                <ActionButton
+                  label="Mark as complete"
+                  loadingLabel="Completing…"
+                  icon={CheckCircle2}
+                  variant="success"
+                  size="lg"
+                  loading={isBusy('complete')}
+                  disabled={!!busy}
+                  onPress={complete}
+                />
+              )}
+              <View className="flex-row gap-2.5">
+                <ActionButton
+                  flex={1}
+                  label="Navigate"
+                  icon={Navigation}
+                  variant="primarySoft"
                   onPress={() => openDirections(r)}
-                  className="flex-1 flex-row items-center justify-center gap-1 rounded-xl bg-teal py-2.5"
-                >
-                  <Navigation size={14} color="#fff" />
-                  <Text className="text-sm font-bold text-white">Navigate</Text>
-                </Pressable>
+                />
                 {job.status === 'accepted' && (
                   <ActionButton
-                    label="Start"
-                    icon={<Play size={14} color="#fff" />}
-                    color={cat.accent}
-                    loading={isBusy('start')}
+                    flex={1}
+                    label="Complete"
+                    icon={CheckCircle2}
+                    variant="successSoft"
+                    loading={isBusy('complete')}
                     disabled={!!busy || job.waitingForOthers}
-                    onPress={start}
+                    onPress={complete}
                   />
                 )}
               </View>
-              <Pressable
-                onPress={complete}
-                disabled={!!busy || job.waitingForOthers}
-                className="mt-2 flex-row items-center justify-center gap-1 rounded-xl bg-leaf-soft py-2.5"
-                style={{ opacity: busy || job.waitingForOthers ? 0.5 : 1 }}
-              >
-                {isBusy('complete') ? (
-                  <ActivityIndicator size="small" color={brand.leaf} />
-                ) : (
-                  <>
-                    <CheckCircle2 size={14} color={brand.leaf} />
-                    <Text className="text-sm font-bold text-leaf">Mark complete</Text>
-                  </>
-                )}
-              </Pressable>
-              <Pressable onPress={confirmDropOut} disabled={!!busy} className="mt-1 items-center py-2.5">
-                {isBusy('dropOut') ? (
-                  <ActivityIndicator size="small" color={brand.clay} />
-                ) : (
-                  <Text className="text-sm font-semibold text-clay">Drop out</Text>
-                )}
-              </Pressable>
-            </>
+              <ActionButton
+                label="Cancel my help"
+                icon={X}
+                variant="dangerSoft"
+                disabled={!!busy}
+                onPress={openCancel}
+              />
+            </View>
           )}
 
           {job.status === 'completed' && (
-            <View className="mt-3 items-center gap-2">
+            <View className="mt-4 gap-3">
               <Text className="text-center text-sm font-semibold text-leaf">
                 Thank you! You helped {requesterName(r, 'someone nearby')} 🎉
               </Text>
-              <DoneButton onPress={clearJob} />
+              <ActionButton label="Done" icon={Check} size="lg" onPress={clearJob} />
             </View>
           )}
           {job.status === 'cancelled' && (
-            <View className="mt-3 items-center gap-2">
+            <View className="mt-4 gap-3">
               <Text className="text-center text-sm font-semibold text-clay">
                 This request was cancelled.
               </Text>
-              <DoneButton onPress={clearJob} />
+              <ActionButton label="Done" icon={Check} size="lg" onPress={clearJob} />
             </View>
           )}
         </View>
       </ScrollView>
+
+      <CancelReasonSheet
+        visible={active && cancelFor === r.id}
+        title="Can’t help anymore?"
+        description="That’s okay. Tell us why, and we’ll let the requester know you can’t make it."
+        reasons={VOLUNTEER_CANCEL_REASONS}
+        confirmLabel="Cancel my help"
+        keepLabel="Keep helping"
+        busy={isBusy('dropOut')}
+        error={error}
+        onClose={() => setCancelFor(null)}
+        onConfirm={handleCancel}
+      />
     </Screen>
-  );
-}
-
-function ActionButton({
-  label,
-  icon,
-  color,
-  loading,
-  disabled,
-  onPress,
-}: {
-  label: string;
-  icon: React.ReactNode;
-  color: string;
-  loading: boolean;
-  disabled: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      className="flex-1 flex-row items-center justify-center gap-1 rounded-xl py-2.5"
-      style={{ backgroundColor: color, opacity: disabled && !loading ? 0.5 : 1 }}
-    >
-      {loading ? (
-        <ActivityIndicator size="small" color="#fff" />
-      ) : (
-        <>
-          {icon}
-          <Text className="text-sm font-bold text-white">{label}</Text>
-        </>
-      )}
-    </Pressable>
-  );
-}
-
-function DoneButton({ onPress }: { onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} className="w-full items-center rounded-xl border border-line py-2.5">
-      <Text className="text-sm font-bold text-ink">Done</Text>
-    </Pressable>
   );
 }

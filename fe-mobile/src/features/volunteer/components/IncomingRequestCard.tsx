@@ -1,7 +1,8 @@
-import { Bell, MapPin } from 'lucide-react-native';
-import { ActivityIndicator, Image, Pressable, Text, View } from 'react-native';
+import { Bell, Check, MapPin } from 'lucide-react-native';
+import { Image, Pressable, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
+import { ActionButton } from '@/components/ui/ActionButton';
 import { PriorityTag } from '@/features/request/components/Tags';
 import type { RequestSummary } from '@/features/request/types/events.types';
 import { brand } from '@/theme';
@@ -91,31 +92,25 @@ export function IncomingRequestCard({
         </View>
       )}
 
-      <View className="mt-3 flex-row gap-2">
-        <Pressable
+      <View className="mt-4 flex-row gap-2.5">
+        <ActionButton
+          flex={2}
+          label="Decline"
+          variant="outline"
+          loading={declining}
+          disabled={locked}
           onPress={onDecline}
+        />
+        <ActionButton
+          flex={3}
+          label="Accept"
+          loadingLabel="Accepting…"
+          icon={Check}
+          variant="success"
+          loading={accepting}
           disabled={locked}
-          className="flex-1 items-center rounded-xl border border-line bg-white py-2.5"
-          style={{ opacity: locked && !declining ? 0.5 : 1 }}
-        >
-          {declining ? (
-            <ActivityIndicator size="small" color={brand.ink} />
-          ) : (
-            <Text className="text-sm font-bold text-ink">Decline</Text>
-          )}
-        </Pressable>
-        <Pressable
           onPress={onAccept}
-          disabled={locked}
-          className="flex-[2] items-center rounded-xl py-2.5"
-          style={{ backgroundColor: cat.accent, opacity: locked && !accepting ? 0.5 : 1 }}
-        >
-          {accepting ? (
-            <ActivityIndicator size="small" color="#fff" />
-          ) : (
-            <Text className="text-sm font-bold text-white">Accept</Text>
-          )}
-        </Pressable>
+        />
       </View>
     </Animated.View>
   );

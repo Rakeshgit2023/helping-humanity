@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
-import { Bell, Clock, MapPin, User } from 'lucide-react-native';
+import { Bell, Check, Clock, MapPin, User } from 'lucide-react-native';
 import { useEffect } from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, Text, View } from 'react-native';
+import { Image, Modal, Pressable, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -11,6 +11,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { ActionButton } from '@/components/ui/ActionButton';
 import { ROUTES } from '@/constants/routes';
 import { PriorityTag } from '@/features/request/components/Tags';
 import { brand } from '@/theme';
@@ -141,35 +142,34 @@ export function IncomingRequestPopup() {
 
             {!!error && <Text className="text-xs font-semibold text-clay">{error}</Text>}
 
-            <View className="mt-3 flex-row gap-2">
-              <Pressable
+            <View className="mt-3 flex-row gap-2.5">
+              <ActionButton
+                flex={2}
+                label="Decline"
+                variant="outline"
+                size="lg"
+                loading={declining}
+                disabled={locked}
                 onPress={() => decline(request.id)}
+              />
+              <ActionButton
+                flex={3}
+                label="Accept & help"
+                loadingLabel="Accepting…"
+                icon={Check}
+                variant="success"
+                size="lg"
+                loading={accepting}
                 disabled={locked}
-                className="flex-1 items-center rounded-xl border border-line py-3.5"
-                style={{ opacity: locked && !declining ? 0.5 : 1 }}
-              >
-                {declining ? (
-                  <ActivityIndicator size="small" color={brand.ink} />
-                ) : (
-                  <Text className="text-base font-bold text-ink">Decline</Text>
-                )}
-              </Pressable>
-              <Pressable
                 onPress={handleAccept}
-                disabled={locked}
-                className="flex-[2] items-center rounded-xl py-3.5"
-                style={{ backgroundColor: cat.accent, opacity: locked && !accepting ? 0.5 : 1 }}
-              >
-                {accepting ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text className="text-base font-bold text-white">Accept & help</Text>
-                )}
-              </Pressable>
+              />
             </View>
-            <Pressable onPress={closePopup} disabled={locked} className="items-center py-2">
-              <Text className="text-sm font-semibold text-ink-soft">Later — keep it in my list</Text>
-            </Pressable>
+            <ActionButton
+              label="Later, keep it in my list"
+              variant="ghost"
+              disabled={locked}
+              onPress={closePopup}
+            />
           </View>
         </View>
       </View>

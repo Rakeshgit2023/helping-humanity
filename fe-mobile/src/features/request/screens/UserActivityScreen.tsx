@@ -1,7 +1,9 @@
 import { router } from 'expo-router';
-import { ShieldCheck } from 'lucide-react-native';
-import { ActivityIndicator, Alert, Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Check, ShieldCheck, Users, X } from 'lucide-react-native';
+import { useState } from 'react';
+import { Image, ScrollView, Text, View } from 'react-native';
 
+import { ActionButton } from '@/components/ui/ActionButton';
 import { Banner } from '@/components/ui/Banner';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Screen } from '@/components/ui/Screen';
@@ -9,8 +11,10 @@ import { Header } from '@/components/layout/Header';
 import { ROUTES } from '@/constants/routes';
 import { brand } from '@/theme';
 
+import { CancelReasonSheet } from '../components/CancelReasonSheet';
 import { SearchingCompact } from '../components/SearchingCompact';
 import { PriorityTag, StatusPill } from '../components/Tags';
+import { requesterCancelReasons } from '../constants/cancelReasons';
 import { CATEGORY_DEFAULTS, getCategory } from '../constants/request.constants';
 import { useRequestStore } from '../store/requestStore';
 import type { AcceptedVolunteer, HelpRequest } from '../types/request.types';
@@ -32,6 +36,8 @@ const VOLUNTEER_STATE: Record<AcceptedVolunteer['state'], { text: string; color:
 export function UserActivityScreen() {
   const { request, setStage, proceed, cancel, finish, busy, actionError, clearActionError } =
     useRequestStore();
+  /** Request the reason sheet is open for. An id, so it can never carry over to another request. */
+  const [cancelFor, setCancelFor] = useState<string | null>(null);
 
   if (!request) {
     return (
@@ -55,17 +61,11 @@ export function UserActivityScreen() {
     router.push(ROUTES.requestFlow);
   };
 
-  const confirmCancel = () =>
-    Alert.alert(
-      'Cancel this request?',
-      request.accepted.length
-        ? 'Volunteers who accepted will be told and released.'
-        : 'Volunteers who were notified will no longer see it.',
-      [
-        { text: 'Keep it', style: 'cancel' },
-        { text: 'Yes, cancel', style: 'destructive', onPress: () => cancel() },
-      ],
-    );
+  const openCancel = () => {
+    clearActionError();
+    setCancelFor(request.id);
+  };
+  const cancelOpen = active && cancelFor === request.id;
 
   return (
     <Screen padded={false} backgroundClassName="bg-paper">
@@ -145,18 +145,18 @@ export function UserActivityScreen() {
                 {request.accepted.length} of {request.totalVolunteersNeeded} volunteers accepted.
                 Go ahead now, or wait for more.
               </Text>
-              <Pressable
-                onPress={() => proceed()}
-                disabled={busy}
-                className="mt-2 items-center rounded-xl bg-leaf py-3"
-                style={{ opacity: busy ? 0.6 : 1 }}
-              >
-                {busy ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text className="text-sm font-bold text-white">Proceed with accepted volunteers</Text>
-                )}
-              </Pressable>
+              <View className="mt-3">
+                <ActionButton
+                  label="Proceed with volunteers"
+                  loadingLabel="Confirming…"
+                  icon={Users}
+                  variant="success"
+                  size="lg"
+                  loading={busy && !cancelOpen}
+                  disabled={busy}
+                  onPress={() => proceed()}
+                />
+              </View>
             </>
           )}
 
@@ -166,20 +166,35 @@ export function UserActivityScreen() {
         </View>
 
         {active && (
-          <Pressable
-            onPress={confirmCancel}
+          <ActionButton
+            label="Cancel request"
+            icon={X}
+            variant="dangerSoft"
             disabled={busy}
-            className="items-center rounded-xl border border-line bg-white py-3"
-          >
-            <Text className="text-sm font-bold text-clay">Cancel request</Text>
-          </Pressable>
+            onPress={openCancel}
+          />
         )}
         {over && (
-          <Pressable onPress={finish} className="items-center rounded-xl bg-teal py-3">
-            <Text className="text-sm font-bold text-white">Done</Text>
-          </Pressable>
+          <ActionButton label="Done" icon={Check} size="lg" onPress={finish} />
         )}
       </ScrollView>
+
+      <CancelReasonSheet
+        visible={cancelOpen}
+        title="Cancel this request?"
+        description={
+          request.accepted.length > 0
+            ? 'Volunteers who accepted will be released. Please tell us why.'
+            : 'Volunteers will stop seeing it. Please tell us why.'
+        }
+        reasons={requesterCancelReasons(request.accepted.length > 0)}
+        confirmLabel="Cancel request"
+        keepLabel="Keep my request"
+        busy={busy}
+        error={actionError}
+        onClose={() => setCancelFor(null)}
+        onConfirm={(reason) => cancel(reason)}
+      />
     </Screen>
   );
 }
