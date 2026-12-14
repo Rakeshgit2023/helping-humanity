@@ -1,13 +1,15 @@
-import { forwardRef } from 'react';
+import { forwardRef, type ComponentRef } from 'react';
 import type { TextInputProps } from 'react-native';
 import { Text, TextInput, View } from 'react-native';
+
+type TextInputRef = ComponentRef<typeof TextInput>;
 
 interface InputProps extends TextInputProps {
   label?: string;
   error?: string;
 }
 
-export const Input = forwardRef<TextInput, InputProps>(function Input(
+export const Input = forwardRef<TextInputRef, InputProps>(function Input(
   { label, error, className = '', ...rest },
   ref,
 ) {

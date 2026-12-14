@@ -32,8 +32,16 @@ export const authService = {
     return data.data;
   },
 
-  async logout(): Promise<void> {
-    await apiClient.get(ENDPOINTS.auth.logout);
+  /**
+   * Best-effort server logout. Takes the token explicitly because the local session is
+   * cleared before this runs, and never triggers the refresh/retry flow — an expired
+   * token here just means the server session is already unusable.
+   */
+  async logout(accessToken: string): Promise<void> {
+    await apiClient.get(ENDPOINTS.auth.logout, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      skipAuthRefresh: true,
+    });
   },
 
   async sendOtpForEmailVerification(payload: SendOtpPayload): Promise<void> {

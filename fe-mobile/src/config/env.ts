@@ -5,13 +5,9 @@ interface EnvConfig {
   env: AppEnv;
 }
 
-function readRequiredEnv(key: string, fallback?: string): string {
-  const value = process.env[key] ?? fallback;
-  if (!value) {
-    throw new Error(`Missing required environment variable: ${key}`);
-  }
-  return value;
-}
+// Must be read as a literal `process.env.EXPO_PUBLIC_*`: Expo inlines these at build
+// time, so a dynamic `process.env[key]` is undefined in release builds.
+const apiUrl = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:5085';
 
 function resolveAppEnv(): AppEnv {
   const raw = process.env.EXPO_PUBLIC_ENV ?? 'development';
@@ -22,7 +18,7 @@ function resolveAppEnv(): AppEnv {
 }
 
 export const env: EnvConfig = {
-  apiUrl: readRequiredEnv('EXPO_PUBLIC_API_URL', 'http://localhost:5085'),
+  apiUrl,
   env: resolveAppEnv(),
 };
 

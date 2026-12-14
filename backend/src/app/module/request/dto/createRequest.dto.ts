@@ -77,8 +77,9 @@ hospitalName: z.preprocess(
   broadcastRadiusKm: z.coerce
     .number()
     .positive("Broadcast radius must be greater than 0")
-    .max(10, "Broadcast radius must not exceed 10 km")
-    .default(3),
+    // TESTING: no max limit and a large default (Kolkata ↔ Ranchi is ~330 km).
+    // Restore `.max(10, ...)` and `.default(3)` before production.
+    .default(700),
 
   totalVolunteersNeeded: z.coerce
     .number()

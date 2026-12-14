@@ -8,7 +8,10 @@ import { StatusPill } from './Tags';
 const STATUS_LINE: Record<HelpRequest['status'], string> = {
   broadcasted: 'Waiting for a volunteer to accept…',
   accepted: 'A volunteer is on the way',
+  in_progress: 'Help is in progress',
   completed: 'Completed 🎉',
+  cancelled: 'Request cancelled',
+  expired: 'Request expired',
 };
 
 /** Home banner shown instead of "Raise a request" while a request is live. */

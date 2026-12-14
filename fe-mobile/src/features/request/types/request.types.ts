@@ -1,5 +1,11 @@
 export type RequestPriority = 'Normal' | 'High' | 'Urgent';
-export type RequestStatus = 'broadcasted' | 'accepted' | 'completed';
+export type RequestStatus =
+  | 'broadcasted'
+  | 'accepted'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled'
+  | 'expired';
 /** Which full-screen step of the raise flow is showing. null = flow closed. */
 export type FlowStage = 'raising' | 'raised' | 'searching';
 
@@ -23,6 +29,8 @@ export interface RequestDraft {
   hospitalName: string | null;
   photos: RequestPhoto[];
   coords: { lat: number; lng: number };
+  /** How many volunteers the requester wants (server allows 1–10). */
+  totalVolunteersNeeded: number;
 }
 
 /** A request after the server accepted it. */
@@ -32,4 +40,30 @@ export interface HelpRequest extends RequestDraft {
   status: RequestStatus;
   raisedAt: string; // display time
   searchStartedAt: number | null; // epoch ms, drives the radar
+  broadcastRadiusKm: number;
+  totalVolunteersNeeded: number;
+  /** Volunteers inside the radius from the last GET /request/:id/volunteers. */
+  volunteers: NearbyVolunteer[];
+  /** Every volunteer id the server has notified so far (across repeated searches). */
+  notifiedIds: string[];
+  /** true once at least one /volunteers call has come back. */
+  searched: boolean;
+  /** Volunteers who accepted (from realtime "request:accepted" events). */
+  accepted: AcceptedVolunteer[];
+}
+
+export interface AcceptedVolunteer {
+  id: string;
+  name: string;
+  state: 'accepted' | 'started' | 'done';
+}
+
+export interface NearbyVolunteer {
+  volunteerId: string;
+  firstName: string;
+  lastName: string | null;
+  lat: number;
+  lng: number;
+  recordedAt: string;
+  distanceKm: number;
 }

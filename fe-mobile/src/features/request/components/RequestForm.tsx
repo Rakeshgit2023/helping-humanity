@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
-import { ArrowLeft, Camera, MapPin, Plus, X } from 'lucide-react-native';
-import { useState } from 'react';
+import { ArrowLeft, Camera, MapPin, Minus, Plus, Users, X } from 'lucide-react-native';
+import { useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -22,6 +22,8 @@ import {
   CATEGORY_DEFAULTS,
   getCategory,
   MAX_PHOTOS,
+  MAX_VOLUNTEERS,
+  MIN_VOLUNTEERS,
   PRIORITIES,
 } from '../constants/request.constants';
 import type { RequestDraft, RequestPhoto, RequestPriority } from '../types/request.types';
@@ -66,7 +68,12 @@ export function RequestForm({
   );
   const [bloodGroup, setBloodGroup] = useState<string | null>(initial?.bloodGroup ?? null);
   const [hospitalName, setHospitalName] = useState(initial?.hospitalName ?? '');
+  const [volunteersNeeded, setVolunteersNeeded] = useState(
+    initial?.totalVolunteersNeeded ?? MIN_VOLUNTEERS,
+  );
   const [submitting, setSubmitting] = useState(false);
+  const changeVolunteers = (delta: number) =>
+    setVolunteersNeeded((n) => Math.min(MAX_VOLUNTEERS, Math.max(MIN_VOLUNTEERS, n + delta)));
 
   const isBlood = categoryId === 'blood';
   const photoCount = photos.filter(Boolean).length;
@@ -136,6 +143,7 @@ export function RequestForm({
       hospitalName: isBlood ? hospitalName.trim() : null,
       photos: photos.filter((p): p is RequestPhoto => !!p),
       coords,
+      totalVolunteersNeeded: volunteersNeeded,
     });
   };
 
@@ -250,6 +258,42 @@ export function RequestForm({
           </View>
         </View>
 
+        <View>
+          <Text className="mb-2 text-sm font-bold text-ink">Volunteers needed</Text>
+          <View className="flex-row items-center justify-between rounded-xl border border-line bg-white p-2">
+            <View className="flex-row items-center gap-2 pl-1">
+              <Users size={16} color={cat.accent} />
+              <Text className="text-sm text-ink-soft">
+                {volunteersNeeded === 1 ? '1 person' : `${volunteersNeeded} people`}
+              </Text>
+            </View>
+            <View className="flex-row items-center gap-3">
+              <StepButton
+                label="Fewer volunteers"
+                disabled={volunteersNeeded <= MIN_VOLUNTEERS}
+                color={cat.accent}
+                onPress={() => changeVolunteers(-1)}
+              >
+                <Minus size={18} color="#fff" />
+              </StepButton>
+              <Text
+                className="min-w-[28px] text-center text-lg font-extrabold text-ink"
+                accessibilityLiveRegion="polite"
+              >
+                {volunteersNeeded}
+              </Text>
+              <StepButton
+                label="More volunteers"
+                disabled={volunteersNeeded >= MAX_VOLUNTEERS}
+                color={cat.accent}
+                onPress={() => changeVolunteers(1)}
+              >
+                <Plus size={18} color="#fff" />
+              </StepButton>
+            </View>
+          </View>
+        </View>
+
         {categoryId === 'blood' && (
           <View>
             <Text className="mb-2 text-sm font-bold text-ink">Blood group needed</Text>
@@ -340,5 +384,35 @@ export function RequestForm({
         </Pressable>
       </View>
     </KeyboardAvoidingView>
+  );
+}
+
+/** Round − / + button for the volunteer stepper. */
+function StepButton({
+  label,
+  disabled,
+  color,
+  onPress,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  color: string;
+  onPress: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      className="h-9 w-9 items-center justify-center rounded-full active:opacity-80"
+      style={{ backgroundColor: color, opacity: disabled ? 0.3 : 1 }}
+    >
+      {children}
+    </Pressable>
   );
 }

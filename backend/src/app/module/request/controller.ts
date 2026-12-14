@@ -23,8 +23,8 @@ export const volunteersForRequest = async (req: Request, res: Response) => {
 };
 
 export const acceptRequest = async (req: Request, res: Response) => {
-  const params = req.validatedParams as AcceptRequestBodyInput;
-  const result = await requestService.acceptRequest(params, req.user);
+  const body = req.body as AcceptRequestBodyInput;
+  const result = await requestService.acceptRequest(body, req.user);
   return ApiResponse.ok(res, "Request accepted successfully", result);
 };
 

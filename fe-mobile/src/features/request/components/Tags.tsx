@@ -7,7 +7,10 @@ import type { RequestPriority, RequestStatus } from '../types/request.types';
 const STATUS: Record<RequestStatus, { text: string; color: string }> = {
   broadcasted: { text: 'Broadcasted', color: brand.marigold },
   accepted: { text: 'Accepted', color: brand.teal },
+  in_progress: { text: 'In progress', color: brand.teal },
   completed: { text: 'Completed', color: brand.leaf },
+  cancelled: { text: 'Cancelled', color: brand.clay },
+  expired: { text: 'Expired', color: brand.clay },
 };
 
 const PRIORITY_COLOR: Record<RequestPriority, string> = {

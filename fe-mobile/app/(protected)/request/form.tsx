@@ -1,5 +1,4 @@
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
 
 import { ErrorView } from '@/components/ui/ErrorView';
@@ -18,22 +17,19 @@ export default function RequestFormScreen() {
   const draft = useRequestStore((s) => s.draft);
   const { data: categories, isLoading, isError, refetch } = useCategories();
 
-  // Tab screens stay mounted, so remount the form every time it's opened
-  // to avoid showing the previous request's photos/text.
-  const [formKey, setFormKey] = useState(0);
-  useFocusEffect(
-    useCallback(() => {
-      setFormKey((k) => k + 1);
-    }, []),
-  );
-
   const handleSubmit = (next: RequestDraft) => {
     // Show the flow straight away; it renders from the draft while the upload runs.
     raise(next);
     router.replace(ROUTES.requestFlow);
   };
 
-  if (isLoading) return <Loading />;
+  if (isLoading) {
+    return (
+      <Screen backgroundClassName="bg-paper">
+        <Loading label="Loading categories…" />
+      </Screen>
+    );
+  }
   if (isError) {
     return (
       <Screen backgroundClassName="bg-paper">
@@ -46,12 +42,11 @@ export default function RequestFormScreen() {
     <Screen padded={false} backgroundClassName="bg-paper">
       <View className="flex-1">
         <RequestForm
-          key={formKey}
           categoryId={category}
           backendCategory={matchCategory(category, categories)}
           categoriesLoading={isLoading}
           initial={draft?.categoryId === category ? draft : undefined}
-          onBack={() => router.back()}
+          onBack={() => (router.canGoBack() ? router.back() : router.replace(ROUTES.home))}
           onSubmit={handleSubmit}
         />
       </View>

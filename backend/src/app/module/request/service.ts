@@ -967,6 +967,7 @@ import { sql } from "drizzle-orm/sql/sql";
 import { count } from "drizzle-orm/sql/functions/aggregate";
 import type { RequestIdParamInput } from "./dto/requestIdParam.dto.js";
 import type { AcceptRequestBodyInput } from "./dto/acceptRequest.dto.js";
+import { emitEvents, type SocketEvent } from "../../socket/emit.js";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -1228,7 +1229,7 @@ export const createRequest = withErrorHandling(
 export const volunteersForRequest = withErrorHandling(
   "Find Volunteers for request",
   async ({ requestId }: RequestIdParamInput, user: User) => {
-    return db.transaction(async (tx) => {
+    const { result, events } = await db.transaction(async (tx) => {
       // Lock: accept/decline ke saath race na ho
       const [request] = await tx
         .select({
@@ -1314,10 +1315,13 @@ export const volunteersForRequest = withErrorHandling(
 
       if (nearbyIds.length === 0) {
         return {
-          request,
-          volunteers,
-          notifiedVolunteerIds: [] as string[],
-          notifiedCount: 0,
+          result: {
+            request,
+            volunteers,
+            notifiedVolunteerIds: [] as string[],
+            notifiedCount: 0,
+          },
+          events: [] as SocketEvent[],
         };
       }
 
@@ -1346,19 +1350,31 @@ export const volunteersForRequest = withErrorHandling(
       const notifiedVolunteerIds = notified.map((r) => r.volunteerId);
 
       return {
-        request,
-        volunteers, // radius ke andar, declined ko chhodkar
-        notifiedVolunteerIds, // sirf inhe push bhejo
-        notifiedCount: notifiedVolunteerIds.length,
+        result: {
+          request,
+          volunteers, // radius ke andar, declined ko chhodkar
+          notifiedVolunteerIds, // sirf inhe push bhejo
+          notifiedCount: notifiedVolunteerIds.length,
+        },
+        // Naye notified volunteers ko realtime alert
+        events: [
+          {
+            to: notifiedVolunteerIds,
+            event: "request:new",
+            data: { requestId: request.id },
+          },
+        ] as SocketEvent[],
       };
     });
+    emitEvents(events);
+    return result;
   },
 );
 
 export const acceptRequest = withErrorHandling(
   "Accept request",
   async ({ requestId, lat, lng }: AcceptRequestBodyInput, user: User) => {
-    return db.transaction(async (tx) => {
+    const { result, events } = await db.transaction(async (tx) => {
       // 1. Request row lock: is request par accept/decline ek-ek karke chalenge
       const [request] = await tx
         .select({
@@ -1511,13 +1527,17 @@ export const acceptRequest = withErrorHandling(
       const nowTaken = taken + 1;
       const isFull = nowTaken >= request.totalVolunteersNeeded;
 
+      // Slots full hone par: accepted volunteers -> "confirmed", baaki pending -> "closed"
+      let confirmedIds: string[] = [];
+      let closedIds: string[] = [];
+
       if (isFull) {
         await tx
           .update(requests)
           .set({ status: "accepted" })
           .where(eq(requests.id, requestId));
 
-        await tx
+        const expired = await tx
           .update(requestBroadcasts)
           .set({ status: "expired" })
           .where(
@@ -1525,23 +1545,61 @@ export const acceptRequest = withErrorHandling(
               eq(requestBroadcasts.requestId, requestId),
               inArray(requestBroadcasts.status, ["sent", "seen"]),
             ),
+          )
+          .returning({ volunteerId: requestBroadcasts.volunteerId });
+        closedIds = expired.map((r) => r.volunteerId);
+
+        const activeRows = await tx
+          .select({ volunteerId: requestAssignments.volunteerId })
+          .from(requestAssignments)
+          .where(
+            and(
+              eq(requestAssignments.requestId, requestId),
+              isNull(requestAssignments.completedAt),
+              isNull(requestAssignments.cancelledAt),
+            ),
           );
+        confirmedIds = activeRows.map((r) => r.volunteerId);
       }
 
       return {
-        requestId,
-        accepted: nowTaken,
-        needed: request.totalVolunteersNeeded,
-        isFull,
+        result: {
+          requestId,
+          accepted: nowTaken,
+          needed: request.totalVolunteersNeeded,
+          isFull,
+        },
+        events: [
+          {
+            to: [request.requesterId],
+            event: "request:accepted",
+            data: {
+              requestId,
+              accepted: nowTaken,
+              needed: request.totalVolunteersNeeded,
+              isFull,
+              status: isFull ? "accepted" : "broadcasted",
+              volunteer: {
+                id: user.id,
+                firstName: user.firstName,
+                lastName: user.lastName,
+              },
+            },
+          },
+          { to: confirmedIds, event: "request:confirmed", data: { requestId } },
+          { to: closedIds, event: "request:closed", data: { requestId } },
+        ] as SocketEvent[],
       };
     });
+    emitEvents(events);
+    return result;
   },
 );
 
 export const proceedWithAccepted = withErrorHandling(
   "Proceed with accepted volunteers",
   async ({ requestId }: RequestIdParamInput, user: User) => {
-    return db.transaction(async (tx) => {
+    const { result, events } = await db.transaction(async (tx) => {
       // 1. Lock
       const [request] = await tx
         .select({
@@ -1591,23 +1649,49 @@ export const proceedWithAccepted = withErrorHandling(
         )
         .returning({ volunteerId: requestBroadcasts.volunteerId });
 
+      // 5. Jinhone accept kiya unko "confirmed" bhejna hai
+      const activeRows = await tx
+        .select({ volunteerId: requestAssignments.volunteerId })
+        .from(requestAssignments)
+        .where(
+          and(
+            eq(requestAssignments.requestId, requestId),
+            isNull(requestAssignments.completedAt),
+            isNull(requestAssignments.cancelledAt),
+          ),
+        );
+      const expiredVolunteerIds = expired.map((r) => r.volunteerId);
+
       return {
-        requestId,
-        volunteersConfirmed: taken,
-        expiredVolunteerIds: expired.map((r) => r.volunteerId),
+        result: {
+          requestId,
+          volunteersConfirmed: taken,
+          expiredVolunteerIds,
+        },
+        events: [
+          {
+            to: activeRows.map((r) => r.volunteerId),
+            event: "request:confirmed",
+            data: { requestId },
+          },
+          { to: expiredVolunteerIds, event: "request:closed", data: { requestId } },
+        ] as SocketEvent[],
       };
     });
+    emitEvents(events);
+    return result;
   },
 );
 
 export const startRequest = withErrorHandling(
   "Start request",
   async ({ requestId }: RequestIdParamInput, user: User) => {
-    return db.transaction(async (tx) => {
+    const { result, events } = await db.transaction(async (tx) => {
       // 1. Lock
       const [request] = await tx
         .select({
           id: requests.id,
+          requesterId: requests.requesterId,
           status: requests.status,
           expiresAt: requests.expiresAt,
         })
@@ -1671,15 +1755,26 @@ export const startRequest = withErrorHandling(
           .where(eq(requests.id, requestId));
         requestStarted = true;
       }
-      return { requestId, startedAt: now, requestStarted };
+      return {
+        result: { requestId, startedAt: now, requestStarted },
+        events: [
+          {
+            to: [request.requesterId],
+            event: "request:started",
+            data: { requestId, status: "in_progress", volunteerId: user.id },
+          },
+        ] as SocketEvent[],
+      };
     });
+    emitEvents(events);
+    return result;
   },
 );
 
 export const declineRequest = withErrorHandling(
   "Decline request",
   async ({ requestId }: RequestIdParamInput, user: User) => {
-    return db.transaction(async (tx) => {
+    const { result, events } = await db.transaction(async (tx) => {
       // 1. Lock
       const [request] = await tx
         .select({
@@ -1745,12 +1840,16 @@ export const declineRequest = withErrorHandling(
             ),
           );
 
+        // Accept hi nahi kiya tha: kisi ko batana nahi hai
         return {
-          requestId,
-          action: "declined" as const,
-          reopened: false,
-          completed: false,
-          notified: [] as string[],
+          result: {
+            requestId,
+            action: "declined" as "declined" | "cancelled",
+            reopened: false,
+            completed: false,
+            notified: [] as string[],
+          },
+          events: [] as SocketEvent[],
         };
       }
 
@@ -1842,21 +1941,46 @@ export const declineRequest = withErrorHandling(
         reopened = true;
       }
 
+      // Requester ko naya status batana hai (broadcasted / accepted / completed / expired)
+      const [after] = await tx
+        .select({ status: requests.status })
+        .from(requests)
+        .where(eq(requests.id, requestId));
+
       return {
-        requestId,
-        action: "cancelled" as const,
-        reopened,
-        completed,
-        notified,
+        result: {
+          requestId,
+          action: "cancelled" as "declined" | "cancelled",
+          reopened,
+          completed,
+          notified,
+        },
+        events: [
+          {
+            to: [request.requesterId],
+            event: "request:volunteer_left",
+            data: {
+              requestId,
+              reopened,
+              completed,
+              status: after?.status ?? request.status,
+              volunteerId: user.id,
+            },
+          },
+          // Reopen hua to naye volunteers ko alert
+          { to: notified, event: "request:new", data: { requestId } },
+        ] as SocketEvent[],
       };
     });
+    emitEvents(events);
+    return result;
   },
 );
 
 export const completeRequest = withErrorHandling(
   "Complete request",
   async ({ requestId }: RequestIdParamInput, user: User) => {
-    return db.transaction(async (tx) => {
+    const { result, events } = await db.transaction(async (tx) => {
       // 1. Lock
       const [request] = await tx
         .select({
@@ -1940,10 +2064,24 @@ export const completeRequest = withErrorHandling(
         }
 
         return {
-          requestId,
-          requestCompleted: false,
-          remainingVolunteers: remaining,
-          expiredVolunteerIds: [] as string[],
+          result: {
+            requestId,
+            requestCompleted: false,
+            remainingVolunteers: remaining,
+            expiredVolunteerIds: [] as string[],
+          },
+          events: [
+            {
+              to: [request.requesterId],
+              event: "request:completed",
+              data: {
+                requestId,
+                requestCompleted: false,
+                status: "in_progress",
+                volunteerId: user.id,
+              },
+            },
+          ] as SocketEvent[],
         };
       }
 
@@ -1964,20 +2102,39 @@ export const completeRequest = withErrorHandling(
         )
         .returning({ volunteerId: requestBroadcasts.volunteerId });
 
+      const expiredVolunteerIds = expired.map((r) => r.volunteerId);
+
       return {
-        requestId,
-        requestCompleted: true,
-        remainingVolunteers: 0,
-        expiredVolunteerIds: expired.map((r) => r.volunteerId),
+        result: {
+          requestId,
+          requestCompleted: true,
+          remainingVolunteers: 0,
+          expiredVolunteerIds,
+        },
+        events: [
+          {
+            to: [request.requesterId],
+            event: "request:completed",
+            data: {
+              requestId,
+              requestCompleted: true,
+              status: "completed",
+              volunteerId: user.id,
+            },
+          },
+          { to: expiredVolunteerIds, event: "request:closed", data: { requestId } },
+        ] as SocketEvent[],
       };
     });
+    emitEvents(events);
+    return result;
   },
 );
 
 export const cancelRequest = withErrorHandling(
   "Cancel request",
   async ({ requestId }: RequestIdParamInput, user: User) => {
-    return db.transaction(async (tx) => {
+    const { result, events } = await db.transaction(async (tx) => {
       const [request] = await tx
         .select({
           id: requests.id,
@@ -2030,13 +2187,28 @@ export const cancelRequest = withErrorHandling(
         )
         .returning({ volunteerId: requestBroadcasts.volunteerId });
 
+      const releasedVolunteerIds = released.map((r) => r.volunteerId);
+      const expiredVolunteerIds = expired.map((r) => r.volunteerId);
+
       return {
-        requestId,
-        status: "cancelled" as const,
-        releasedVolunteerIds: released.map((r) => r.volunteerId),
-        expiredVolunteerIds: expired.map((r) => r.volunteerId),
+        result: {
+          requestId,
+          status: "cancelled" as const,
+          releasedVolunteerIds,
+          expiredVolunteerIds,
+        },
+        // Assigned + jinko alert gaya tha, sabko "cancelled"
+        events: [
+          {
+            to: [...releasedVolunteerIds, ...expiredVolunteerIds],
+            event: "request:cancelled",
+            data: { requestId },
+          },
+        ] as SocketEvent[],
       };
     });
+    emitEvents(events);
+    return result;
   },
 );
 

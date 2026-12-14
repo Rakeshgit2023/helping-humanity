@@ -11,8 +11,10 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.helpinghumanity.app",
+      "versionCode": 3,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -35,7 +37,25 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Helping Humanity uses your location so nearby people can help you and you can help others."
+          "locationWhenInUsePermission": "Helping Humanity uses your location so nearby people can help you and you can help others.",
+          "locationAlwaysAndWhenInUsePermission": "As a volunteer, Helping Humanity shares your location even when the app is closed, so people near you can reach you in an emergency.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      "expo-audio",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 280,
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#FFFFFF"
+          }
         }
       ]
     ]

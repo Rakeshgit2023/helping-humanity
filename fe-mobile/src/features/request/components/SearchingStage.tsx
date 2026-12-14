@@ -1,45 +1,68 @@
-import { ChevronDown, ShieldCheck } from 'lucide-react-native';
+import { ChevronDown, Search, Users, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
-import Animated, { FadeIn, SlideInLeft } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
+import { ActionButton } from '@/components/ui/ActionButton';
 import { brand } from '@/theme';
 
-import {
-  CATEGORY_DEFAULTS,
-  getCategory,
-  RADAR_VOLUNTEERS,
-  SEARCH_STEPS,
-} from '../constants/request.constants';
+import { requesterCancelReasons, type CancelReason } from '../constants/cancelReasons';
+import { CATEGORY_DEFAULTS, getCategory } from '../constants/request.constants';
 import { useElapsed } from '../hooks/useElapsed';
-import { getSearchState } from '../hooks/useSearchState';
+import { formatClock, getSearchState, volunteersFoundLabel } from '../hooks/useSearchState';
 import type { HelpRequest } from '../types/request.types';
 import { AnimatedDots } from './AnimatedDots';
+import { CancelReasonSheet } from './CancelReasonSheet';
 import { RadarMap, SearchProgressBar } from './RadarMap';
+import { VolunteerList } from './VolunteerList';
 
 interface SearchingStageProps {
   request: HelpRequest;
   onMinimize: () => void;
-  onCancel: () => void;
+  onCancel: (reason: CancelReason) => void;
+  /** The reason sheet is opening: drop any earlier error so it starts clean. */
+  onCancelOpen: () => void;
+  onProceed: () => void;
+  /** A proceed/cancel call is in flight. */
+  busy: boolean;
+  /** Last API error (search/proceed/cancel), shown inline. */
+  error: string | null;
 }
 
-export function SearchingStage({ request, onMinimize, onCancel }: SearchingStageProps) {
+export function SearchingStage({
+  request,
+  onMinimize,
+  onCancel,
+  onCancelOpen,
+  onProceed,
+  busy,
+  error,
+}: SearchingStageProps) {
   const cat = getCategory(request.categoryId);
   const emoji = CATEGORY_DEFAULTS[request.categoryId]?.emoji ?? '📍';
   const elapsed = useElapsed(request.searchStartedAt);
-  const { step, stepIndex, found, notified } = getSearchState(elapsed);
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const { step, stepIndex, stepCount, radius, dots, nearby, notified, closest } =
+    getSearchState(request);
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   const stats = [
     { v: String(notified), l: 'Notified' },
-    { v: String(found.length), l: 'Nearby' },
-    { v: found.length ? found[0].min : '—', l: 'Closest ETA' },
+    { v: String(nearby), l: 'Nearby' },
+    { v: closest, l: 'Closest' },
   ];
 
   return (
     <View className="flex-1 bg-white">
       <View>
-        <RadarMap accent={cat.accent} emoji={emoji} elapsed={elapsed} height={300} big />
+        <RadarMap
+          accent={cat.accent}
+          emoji={emoji}
+          clock={formatClock(elapsed)}
+          dots={dots}
+          height={300}
+          big
+          accepted={request.accepted}
+        />
         <Pressable
           onPress={onMinimize}
           accessibilityLabel="Minimise"
@@ -48,7 +71,7 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
           <ChevronDown size={18} color={brand.ink} />
         </Pressable>
         <View className="absolute bottom-6 right-3 rounded-full bg-ink px-2.5 py-1">
-          <Text className="text-xs font-bold text-white">Radius {step.radius}</Text>
+          <Text className="text-xs font-bold text-white">Radius {radius}</Text>
         </View>
       </View>
       <SearchProgressBar accent={cat.accent} />
@@ -60,6 +83,21 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
       >
         <View className="mb-3 h-1 w-10 self-center rounded-full bg-line" />
 
+        <View className="mb-3 flex-row items-center justify-center gap-2 rounded-xl bg-paper py-2.5">
+          {nearby === 0 ? (
+            <ActivityIndicator size="small" color={brand.inkSoft} />
+          ) : (
+            <Users size={16} color={cat.accent} />
+          )}
+          <Animated.Text
+            key={nearby}
+            entering={FadeIn.duration(250)}
+            className="text-base font-extrabold text-ink"
+          >
+            {volunteersFoundLabel(nearby)}
+          </Animated.Text>
+        </View>
+
         <Animated.View key={step.text} entering={FadeIn.duration(250)}>
           <Text className="text-lg font-extrabold text-ink">
             {step.text}
@@ -69,7 +107,7 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
         <Text className="mt-0.5 text-sm text-ink-soft">{step.sub}</Text>
 
         <View className="mt-3 flex-row gap-1.5">
-          {SEARCH_STEPS.map((_, i) => (
+          {Array.from({ length: stepCount }, (_, i) => (
             <View key={i} className="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
               <View
                 className="h-full rounded-full"
@@ -88,48 +126,7 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
           ))}
         </View>
 
-        <Text className="mb-2 mt-4 text-sm font-bold text-ink">Volunteers found nearby</Text>
-        {found.length === 0 && (
-          <View className="flex-row items-center gap-2 py-3">
-            <ActivityIndicator size="small" color={brand.inkSoft} />
-            <Text className="text-sm text-ink-soft">Scanning your area…</Text>
-          </View>
-        )}
-        <View className="gap-2">
-          {found.slice(0, 5).map((d, i) => {
-            const p = RADAR_VOLUNTEERS[i % RADAR_VOLUNTEERS.length];
-            const viewing = elapsed >= d.at + 2;
-            const tone = viewing ? brand.leaf : brand.marigold;
-            return (
-              <Animated.View
-                key={p.name}
-                entering={SlideInLeft.duration(350)}
-                className="flex-row items-center gap-3 rounded-xl border border-line px-3 py-2"
-              >
-                <View
-                  className="h-9 w-9 items-center justify-center rounded-full"
-                  style={{ backgroundColor: p.accent }}
-                >
-                  <Text className="text-sm font-bold text-white">{p.name[0]}</Text>
-                </View>
-                <View className="flex-1">
-                  <View className="flex-row items-center gap-1">
-                    <Text className="text-sm font-bold text-ink">{p.name}</Text>
-                    <ShieldCheck size={12} color={brand.leaf} />
-                  </View>
-                  <Text className="text-xs text-ink-soft">
-                    {d.km} away · {d.min}
-                  </Text>
-                </View>
-                <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: `${tone}18` }}>
-                  <Text className="text-xs font-bold" style={{ color: tone }}>
-                    {viewing ? 'Viewing' : 'Notified'}
-                  </Text>
-                </View>
-              </Animated.View>
-            );
-          })}
-        </View>
+        <VolunteerList request={request} />
 
         <View
           className="mt-4 flex-row items-center gap-2 rounded-xl px-3 py-2.5"
@@ -142,41 +139,59 @@ export function SearchingStage({ request, onMinimize, onCancel }: SearchingStage
           </Text>
         </View>
 
-        {!confirmCancel ? (
-          <View className="mt-4 flex-row gap-2">
-            <Pressable
-              onPress={() => setConfirmCancel(true)}
-              className="flex-1 items-center rounded-xl border border-line py-3"
-            >
-              <Text className="text-sm font-bold text-clay">Cancel request</Text>
-            </Pressable>
-            <Pressable onPress={onMinimize} className="flex-1 items-center rounded-xl bg-teal py-3">
-              <Text className="text-sm font-bold text-white">Keep searching</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <Animated.View entering={FadeIn} className="mt-4 rounded-xl border border-line p-3">
-            <Text className="text-sm font-bold text-ink">Cancel this request?</Text>
-            <Text className="mt-0.5 text-xs text-ink-soft">
-              Volunteers who were notified will no longer see it.
-            </Text>
-            <View className="mt-3 flex-row gap-2">
-              <Pressable
-                onPress={() => setConfirmCancel(false)}
-                className="flex-1 items-center rounded-xl border border-line py-2.5"
-              >
-                <Text className="text-sm font-bold text-ink">Keep it</Text>
-              </Pressable>
-              <Pressable
-                onPress={onCancel}
-                className="flex-1 items-center rounded-xl bg-clay py-2.5"
-              >
-                <Text className="text-sm font-bold text-white">Yes, cancel</Text>
-              </Pressable>
-            </View>
-          </Animated.View>
+        {!!error && (
+          <Text className="mt-3 text-center text-xs font-semibold text-clay">{error}</Text>
         )}
+
+        <View className="mt-4 gap-2.5">
+          {request.accepted.length > 0 ? (
+            <ActionButton
+              label={`Confirm ${request.accepted.length} volunteer${request.accepted.length === 1 ? '' : 's'}`}
+              loadingLabel="Confirming…"
+              icon={Users}
+              variant="success"
+              size="lg"
+              loading={busy && !cancelOpen}
+              disabled={busy}
+              onPress={onProceed}
+            />
+          ) : null}
+          <ActionButton
+            label="Keep searching"
+            icon={Search}
+            variant={request.accepted.length > 0 ? 'primarySoft' : 'primary'}
+            size={request.accepted.length > 0 ? 'md' : 'lg'}
+            onPress={onMinimize}
+          />
+          <ActionButton
+            label="Cancel request"
+            icon={X}
+            variant="dangerSoft"
+            disabled={busy}
+            onPress={() => {
+              onCancelOpen();
+              setCancelOpen(true);
+            }}
+          />
+        </View>
       </ScrollView>
+
+      <CancelReasonSheet
+        visible={cancelOpen}
+        title="Cancel this request?"
+        description={
+          request.accepted.length > 0
+            ? 'Volunteers who accepted will be released. Please tell us why.'
+            : 'Volunteers will stop seeing it. Please tell us why.'
+        }
+        reasons={requesterCancelReasons(request.accepted.length > 0)}
+        confirmLabel="Cancel request"
+        keepLabel="Keep my request"
+        busy={busy}
+        error={error}
+        onClose={() => setCancelOpen(false)}
+        onConfirm={onCancel}
+      />
     </View>
   );
 }

@@ -1,12 +1,12 @@
 export const ROUTES = {
   login: '/(auth)/login',
   register: '/(auth)/register',
-  home: '/(protected)/home',
-  activity: '/(protected)/activity',
-  impact: '/(protected)/impact',
+  home: '/(protected)/(tabs)/home',
+  activity: '/(protected)/(tabs)/activity',
+  impact: '/(protected)/(tabs)/impact',
   requestFlow: '/(protected)/request/flow',
-  profile: '/(protected)/profile',
-  settings: '/(protected)/settings',
+  profile: '/(protected)/(tabs)/profile',
+  settings: '/(protected)/(tabs)/settings',
 } as const;
 
 export const requestFormRoute = (category: string) =>

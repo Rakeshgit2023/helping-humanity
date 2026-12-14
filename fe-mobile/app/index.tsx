@@ -11,7 +11,7 @@ export default function Index() {
   }
 
   if (status === 'authenticated') {
-    return <Redirect href="/(protected)/home" />;
+    return <Redirect href="/(protected)/(tabs)/home" />;
   }
 
   return <Redirect href="/(auth)/login" />;
