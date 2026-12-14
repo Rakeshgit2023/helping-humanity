@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 
 import { BACKGROUND_LOCATION, SOCKET_EVENTS, STORAGE_KEYS } from '@/constants/config';
+import { checkForNewRequests } from '@/features/volunteer/services/backgroundRequestCheck';
 import { socketClient } from '@/services/socket/socket.client';
 import { secureStorage } from '@/services/storage/secureStorage';
 import { useLocationStore } from '@/store/locationStore';
@@ -27,6 +28,9 @@ TaskManager.defineTask<{ locations: LocationObject[] }>(
       await stopBackgroundLocation();
       return;
     }
+
+    // App closed or in background: ring for any new request (socket may be asleep).
+    void checkForNewRequests();
 
     const payload = { lat: latest.coords.latitude, lng: latest.coords.longitude };
     const sent = await socketClient.emitWhenConnected(SOCKET_EVENTS.locationUpdate, payload);

@@ -14,6 +14,7 @@ import type { HelpRequest } from '../types/request.types';
 import { AnimatedDots } from './AnimatedDots';
 import { CancelReasonSheet } from './CancelReasonSheet';
 import { RadarMap, SearchProgressBar } from './RadarMap';
+import { VolunteerList } from './VolunteerList';
 
 interface SearchingStageProps {
   request: HelpRequest;
@@ -60,6 +61,7 @@ export function SearchingStage({
           dots={dots}
           height={300}
           big
+          accepted={request.accepted}
         />
         <Pressable
           onPress={onMinimize}
@@ -124,6 +126,8 @@ export function SearchingStage({
           ))}
         </View>
 
+        <VolunteerList request={request} />
+
         <View
           className="mt-4 flex-row items-center gap-2 rounded-xl px-3 py-2.5"
           style={{ backgroundColor: cat.soft }}
@@ -139,15 +143,10 @@ export function SearchingStage({
           <Text className="mt-3 text-center text-xs font-semibold text-clay">{error}</Text>
         )}
 
-        {request.accepted.length > 0 && (
-          <Text className="mt-4 text-center text-xs text-ink-soft">
-            {request.accepted.length} of {request.totalVolunteersNeeded} volunteers accepted
-          </Text>
-        )}
         <View className="mt-4 gap-2.5">
           {request.accepted.length > 0 ? (
             <ActionButton
-              label="Proceed with volunteers"
+              label={`Confirm ${request.accepted.length} volunteer${request.accepted.length === 1 ? '' : 's'}`}
               loadingLabel="Confirming…"
               icon={Users}
               variant="success"

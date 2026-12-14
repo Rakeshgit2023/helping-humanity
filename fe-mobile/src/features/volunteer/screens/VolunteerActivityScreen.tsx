@@ -1,9 +1,10 @@
-import { Check, CheckCircle2, Clock, MapPin, Navigation, Play, X } from 'lucide-react-native';
+import { CheckCircle2, Clock, MapPin, Navigation, Play, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { Image, ScrollView, Text, View } from 'react-native';
 
 import { ActionButton } from '@/components/ui/ActionButton';
 import { Banner } from '@/components/ui/Banner';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Screen } from '@/components/ui/Screen';
 import { Header } from '@/components/layout/Header';
@@ -16,10 +17,12 @@ import { useVolunteerStore } from '../store/volunteerStore';
 import { describeRequest, openDirections, requesterName } from '../utils/summary';
 
 export function VolunteerActivityScreen() {
-  const { job, busy, error, notice, start, complete, dropOut, clearJob, clearMessages } =
-    useVolunteerStore();
+  // A job the requester cancels is cleared from here at once; JobEndedPopup tells the volunteer.
+  const { job, busy, error, notice, start, complete, dropOut, clearMessages } = useVolunteerStore();
   /** Job the reason sheet is open for. An id, so it can never carry over to another job. */
   const [cancelFor, setCancelFor] = useState<string | null>(null);
+  /** Job the "complete?" confirmation is open for (same reason as above: an id, not a boolean). */
+  const [completeFor, setCompleteFor] = useState<string | null>(null);
 
   if (!job) {
     return (
@@ -44,6 +47,15 @@ export function VolunteerActivityScreen() {
   };
   const handleCancel = async (reason: CancelReason) => {
     if (await dropOut(reason)) setCancelFor(null);
+  };
+  const askComplete = () => {
+    clearMessages();
+    setCompleteFor(r.id);
+  };
+  const handleComplete = async () => {
+    await complete();
+    // Close either way: on failure the error banner explains what went wrong.
+    setCompleteFor(null);
   };
 
   return (
@@ -130,7 +142,7 @@ export function VolunteerActivityScreen() {
                   size="lg"
                   loading={isBusy('complete')}
                   disabled={!!busy}
-                  onPress={complete}
+                  onPress={askComplete}
                 />
               )}
               <View className="flex-row gap-2.5">
@@ -149,17 +161,20 @@ export function VolunteerActivityScreen() {
                     variant="successSoft"
                     loading={isBusy('complete')}
                     disabled={!!busy || job.waitingForOthers}
-                    onPress={complete}
+                    onPress={askComplete}
                   />
                 )}
               </View>
-              <ActionButton
-                label="Cancel my help"
-                icon={X}
-                variant="dangerSoft"
-                disabled={!!busy}
-                onPress={openCancel}
-              />
+              {/* Once help has started, the volunteer can't back out. */}
+              {job.status !== 'in_progress' && (
+                <ActionButton
+                  label="Cancel my help"
+                  icon={X}
+                  variant="dangerSoft"
+                  disabled={!!busy}
+                  onPress={openCancel}
+                />
+              )}
             </View>
           )}
 
@@ -168,22 +183,13 @@ export function VolunteerActivityScreen() {
               <Text className="text-center text-sm font-semibold text-leaf">
                 Thank you! You helped {requesterName(r, 'someone nearby')} 🎉
               </Text>
-              <ActionButton label="Done" icon={Check} size="lg" onPress={clearJob} />
-            </View>
-          )}
-          {job.status === 'cancelled' && (
-            <View className="mt-4 gap-3">
-              <Text className="text-center text-sm font-semibold text-clay">
-                This request was cancelled.
-              </Text>
-              <ActionButton label="Done" icon={Check} size="lg" onPress={clearJob} />
             </View>
           )}
         </View>
       </ScrollView>
 
       <CancelReasonSheet
-        visible={active && cancelFor === r.id}
+        visible={job.status === 'accepted' && cancelFor === r.id}
         title="Can’t help anymore?"
         description="That’s okay. Tell us why, and we’ll let the requester know you can’t make it."
         reasons={VOLUNTEER_CANCEL_REASONS}
@@ -193,6 +199,18 @@ export function VolunteerActivityScreen() {
         error={error}
         onClose={() => setCancelFor(null)}
         onConfirm={handleCancel}
+      />
+
+      <ConfirmDialog
+        visible={active && completeFor === r.id}
+        title="Complete this request?"
+        message="Are you sure you want to complete the request?"
+        confirmLabel="Yes"
+        cancelLabel="No"
+        variant="success"
+        busy={isBusy('complete')}
+        onCancel={() => setCompleteFor(null)}
+        onConfirm={handleComplete}
       />
     </Screen>
   );

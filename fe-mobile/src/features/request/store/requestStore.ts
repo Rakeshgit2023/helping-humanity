@@ -28,7 +28,8 @@ interface RequestState {
   retry: () => Promise<void>;
   setStage: (stage: FlowStage | null) => void;
   startSearch: () => void;
-  searchNow: () => Promise<void>;
+  /** `silent`: background refresh — never surfaces an error banner. */
+  searchNow: (opts?: { silent?: boolean }) => Promise<void>;
   proceed: () => Promise<boolean>;
   cancel: (reason?: CancelReason) => Promise<boolean>;
   /** Clear a request that is over (completed / cancelled / expired). */
@@ -80,7 +81,7 @@ export const useRequestStore = create<RequestState>((set, get) => ({
     void get().searchNow();
   },
 
-  searchNow: async () => {
+  searchNow: async (opts) => {
     const id = get().request?.id;
     if (!id) return;
     try {
@@ -110,7 +111,7 @@ export const useRequestStore = create<RequestState>((set, get) => ({
         updateIfCurrent(id, (r) => ({ ...r, status: moved }));
         return;
       }
-      set({ actionError: appError.message });
+      if (!opts?.silent) set({ actionError: appError.message });
     }
   },
 
@@ -189,6 +190,9 @@ export const useRequestStore = create<RequestState>((set, get) => ({
       ...r,
       status: e.status,
       accepted: r.accepted.filter((v) => v.id !== e.volunteerId),
+      // Cancelled after accepting: take them off the radar too.
+      volunteers: r.volunteers.filter((v) => v.volunteerId !== e.volunteerId),
+      notifiedIds: r.notifiedIds.filter((id) => id !== e.volunteerId),
     }));
     // Reopened: the server already alerted nearby volunteers; refresh the radar once.
     if (e.status === 'broadcasted') void get().searchNow();

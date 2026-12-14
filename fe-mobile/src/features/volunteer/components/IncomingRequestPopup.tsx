@@ -46,13 +46,19 @@ function RingingBell({ color }: { color: string }) {
 }
 
 /**
- * "New request nearby" pop-up for volunteers. Shown over any tab when a request
- * arrives (socket "request:new", or the catch-up after reconnect). Accept / Decline call the API directly;
+ * "New request nearby" pop-up for volunteers. Shown over any tab ONLY when a request
+ * arrives over the socket ("request:new") — never for the list loaded on app start,
+ * on going available again or on reconnect. Accept / Decline call the API directly;
  * "Later" closes it and the request stays in the Home list.
  */
 export function IncomingRequestPopup() {
-  const popupId = useVolunteerStore((s) => s.popupId);
-  const request = useVolunteerStore((s) => s.incoming.find((r) => r.id === s.popupId) ?? null);
+  // Wait while the "request cancelled" pop-up is up — two modals can't stack on iOS.
+  const popupId = useVolunteerStore((s) => (s.endedJob ? null : s.popupId));
+  const request = useVolunteerStore((s) =>
+    s.endedJob ? null : (s.incoming.find((r) => r.id === s.popupId) ?? null),
+  );
+  /** Opened by a socket "request:new" (rings) vs. the volunteer tapping a card (silent). */
+  const live = useVolunteerStore((s) => s.popupLive);
   const busy = useVolunteerStore((s) => s.busy);
   const error = useVolunteerStore((s) => s.error);
   const { accept, decline, closePopup } = useVolunteerStore.getState();
@@ -62,14 +68,14 @@ export function IncomingRequestPopup() {
     void setupRequestAlerts();
   }, []);
 
-  // Ring + vibrate while the pop-up is open; stops on Accept / Decline / Later / close.
+  // Ring + vibrate while a socket-delivered pop-up is open; stops on Accept / Decline / Later / close.
   const title = request?.title;
   const address = request?.address;
   useEffect(() => {
-    if (!popupId || !title) return;
+    if (!live || !popupId || !title) return;
     startRequestAlert({ id: popupId, title, address });
     return stopRequestAlert;
-  }, [popupId, title, address]);
+  }, [live, popupId, title, address]);
 
   if (!request) return null;
 
@@ -91,7 +97,7 @@ export function IncomingRequestPopup() {
           {/* coloured header */}
           <View className="flex-row items-center justify-between px-4 py-3" style={{ backgroundColor: cat.soft }}>
             <View className="flex-row items-center gap-2">
-              <RingingBell color={cat.accent} />
+              {live ? <RingingBell color={cat.accent} /> : <Bell size={18} color={cat.accent} />}
               <Text className="text-base font-extrabold" style={{ color: cat.accent }}>
                 New request nearby
               </Text>

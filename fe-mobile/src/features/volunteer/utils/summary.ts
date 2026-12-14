@@ -20,6 +20,21 @@ export function describeRequest(r: RequestSummary) {
   };
 }
 
+/**
+ * Groups requests under their category. Keeps the input order (newest first) inside
+ * each group, and orders groups by their newest request — so the latest stays on top.
+ */
+export function groupByCategory(list: RequestSummary[]) {
+  const groups = new Map<string, { cat: ReturnType<typeof getCategory>; items: RequestSummary[] }>();
+  for (const r of list) {
+    const cat = describeRequest(r).cat;
+    const group = groups.get(cat.id);
+    if (group) group.items.push(r);
+    else groups.set(cat.id, { cat, items: [r] });
+  }
+  return [...groups.values()];
+}
+
 /** Opens turn-by-turn directions to the request in Google Maps (app or browser). */
 export function openDirections(r: Pick<RequestSummary, 'lat' | 'lng'>) {
   Linking.openURL(

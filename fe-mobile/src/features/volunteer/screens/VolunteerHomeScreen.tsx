@@ -13,6 +13,7 @@ import Animated, {
 
 import { Banner } from '@/components/ui/Banner';
 import { Screen } from '@/components/ui/Screen';
+import type { HelpCategory } from '@/constants/categories';
 import { ROUTES } from '@/constants/routes';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { ImpactCard } from '@/features/home/components/ImpactCard';
@@ -25,7 +26,7 @@ import { AvailabilityToggle } from '../components/AvailabilityToggle';
 import { IncomingRequestCard } from '../components/IncomingRequestCard';
 import { NearbyRequestRow } from '../components/NearbyRequestRow';
 import { useVolunteerStore } from '../store/volunteerStore';
-import { describeRequest, requesterName } from '../utils/summary';
+import { describeRequest, groupByCategory, requesterName } from '../utils/summary';
 
 /** Re-render every `ms` so "updated 20s ago" / "3 min ago" labels stay current. */
 function useTick(ms: number) {
@@ -171,8 +172,12 @@ export function VolunteerHomeScreen() {
                   declining={busy?.action === 'decline' && busy.requestId === featured.id}
                   disabled={!!busy}
                 />
-                {others.map((r, i) => (
-                  <NearbyRequestRow key={r.id} request={r} index={i} onPress={() => openPopup(r.id)} />
+                {groupByCategory(others).map(({ cat, items }) => (
+                  <CategorySection key={cat.id} cat={cat} count={items.length}>
+                    {items.map((r, i) => (
+                      <NearbyRequestRow key={r.id} request={r} index={i} onPress={() => openPopup(r.id)} />
+                    ))}
+                  </CategorySection>
                 ))}
               </>
             ) : (
@@ -190,6 +195,37 @@ export function VolunteerHomeScreen() {
         )}
       </ScrollView>
     </Screen>
+  );
+}
+
+/** Category heading (icon + name + count) with that category's requests under it. */
+function CategorySection({
+  cat,
+  count,
+  children,
+}: {
+  cat: HelpCategory;
+  count: number;
+  children: React.ReactNode;
+}) {
+  const Icon = cat.icon;
+  return (
+    <View className="gap-2">
+      <View className="mt-1 flex-row items-center gap-2">
+        <View className="h-6 w-6 items-center justify-center rounded-full" style={{ backgroundColor: cat.soft }}>
+          <Icon size={13} color={cat.accent} />
+        </View>
+        <Text className="text-sm font-bold" style={{ color: cat.accent }}>
+          {cat.label}
+        </Text>
+        <View className="rounded-full px-1.5 py-0.5" style={{ backgroundColor: cat.soft }}>
+          <Text className="text-[11px] font-bold" style={{ color: cat.accent }}>
+            {count}
+          </Text>
+        </View>
+      </View>
+      {children}
+    </View>
   );
 }
 

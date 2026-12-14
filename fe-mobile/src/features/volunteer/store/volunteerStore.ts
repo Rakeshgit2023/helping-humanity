@@ -9,7 +9,7 @@ import { toAppError } from '@/utils/errorHandler';
 
 import { requesterName } from '../utils/summary';
 
-export type JobStatus = 'accepted' | 'in_progress' | 'completed' | 'cancelled';
+export type JobStatus = 'accepted' | 'in_progress' | 'completed';
 type Action = 'accept' | 'decline' | 'start' | 'complete' | 'dropOut';
 
 export interface VolunteerJob {
@@ -17,6 +17,16 @@ export interface VolunteerJob {
   status: JobStatus;
   /** Accepted, but other slots are still open — the server won't allow Start yet. */
   waitingForOthers: boolean;
+}
+
+/** The volunteer's open job ended without them (requester cancelled, expired, removed). */
+export interface EndedJob {
+  kind: 'cancelled' | 'expired' | 'removed';
+  /** Who cancelled — requester's first name, or "The requester". */
+  who: string;
+  title: string;
+  /** First 8 chars of the id, upper-case — same "#ID" the requester sees. */
+  shortId: string;
 }
 
 interface VolunteerState {
@@ -28,20 +38,28 @@ interface VolunteerState {
   /** Which action is in flight, and for which request. */
   busy: { action: Action; requestId: string } | null;
   error: string | null;
-  /** One-off message for the volunteer (e.g. "requester cancelled"). */
+  /** One-off message for the volunteer. */
   notice: string | null;
   /** Request shown in the pop-up right now (null = closed). */
   popupId: string | null;
-  /** Requests the pop-up already showed, so each one only pops once. */
-  poppedIds: string[];
-  /** A GET /request/incoming call is in flight. */
+  /** The pop-up was opened by a socket "request:new" → ring. False when the volunteer tapped a card. */
+  popupLive: boolean;
+  /**
+   * Requests that arrived over the socket ("request:new") and still have to pop up,
+   * newest first. ONLY these ring — the list loaded on app start, on going available
+   * again, on reconnect or on pull-to-refresh never pops.
+   */
+  liveQueue: string[];
+  /** Shown as a pop-up when the open job was cancelled / expired under the volunteer. */
+  endedJob: EndedJob | null;
+  /** A GET /request/my-broadcasts call is in flight. */
   syncing: boolean;
   lastSyncedAt: number | null;
-  /** The server has no GET /request/incoming yet (404) — stop polling it. */
+  /** The server has no broadcast list endpoint (404) — stop asking. */
   feedUnavailable: boolean;
 
   setAvailable: (available: boolean) => void;
-  /** Refresh the incoming list from the server (source of truth). */
+  /** Refresh the incoming list from the server (source of truth). Never pops anything by itself. */
   sync: () => Promise<void>;
   /** After an app restart: rebuild the accepted job from the server, if there is one. */
   restoreJob: () => Promise<void>;
@@ -56,9 +74,13 @@ interface VolunteerState {
   dropOut: (reason?: CancelReason) => Promise<boolean>;
   clearJob: () => void;
   clearMessages: () => void;
+  dismissEndedJob: () => void;
   reset: () => void;
 
   // Realtime events (see useRequestEvents)
+  /** "request:new" with only an id: queue its pop-up and load the broadcast list. */
+  onNewId: (requestId: string) => void;
+  /** "request:new" with the whole request. */
   onNew: (summary: RequestSummary) => void;
   onClosed: (requestId: string) => void;
   onCancelled: (requestId: string) => void;
@@ -73,7 +95,9 @@ const initial = {
   error: null as string | null,
   notice: null as string | null,
   popupId: null as string | null,
-  poppedIds: [] as string[],
+  popupLive: false,
+  liveQueue: [] as string[],
+  endedJob: null as EndedJob | null,
   syncing: false,
   lastSyncedAt: null as number | null,
   feedUnavailable: false,
@@ -82,7 +106,43 @@ const initial = {
 const isActive = (job: VolunteerJob | null) =>
   !!job && (job.status === 'accepted' || job.status === 'in_progress');
 
+const timeOf = (r: RequestSummary) => Date.parse(r.notifiedAt ?? r.createdAt) || 0;
+
+/** Latest first: when this volunteer was alerted, else when the request was raised. */
+const newestFirst = (list: RequestSummary[]) => [...list].sort((a, b) => timeOf(b) - timeOf(a));
+
+/**
+ * The broadcast list has no requester name / category id. If the socket already
+ * gave us the full request, keep those fields when the list replaces it.
+ */
+function mergeKnown(fresh: RequestSummary[], known: RequestSummary[]) {
+  const byId = new Map(known.map((r) => [r.id, r]));
+  return fresh.map((r) => {
+    const k = byId.get(r.id);
+    if (!k) return r;
+    return {
+      ...r,
+      requesterId: r.requesterId ?? k.requesterId,
+      requesterFirstName: r.requesterFirstName ?? k.requesterFirstName,
+      categoryId: r.categoryId || k.categoryId,
+      categoryName: k.categoryName || r.categoryName,
+      photos: r.photos.length ? r.photos : k.photos,
+      distanceKm: r.distanceKm ?? k.distanceKm,
+    };
+  });
+}
+
+const endedJobFrom = (job: VolunteerJob, kind: EndedJob['kind']): EndedJob => ({
+  kind,
+  who: requesterName(job.request),
+  title: job.request.title,
+  shortId: job.request.id.slice(0, 8).toUpperCase(),
+});
+
 export const useVolunteerStore = create<VolunteerState>((set, get) => {
+  /** A socket event came in while a sync was running — run one more when it ends. */
+  let syncAgain = false;
+
   /** Runs an API call with busy/error handling. Returns true on success. */
   async function run(action: Action, requestId: string, fn: () => Promise<void>) {
     set({ busy: { action, requestId }, error: null });
@@ -96,48 +156,79 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
     }
   }
 
-  const dropIncoming = (requestId: string) =>
+  /**
+   * If no pop-up is open, show the newest socket-delivered request that is already
+   * in the list. Queued ids not in the list yet stay queued (a sync may still bring
+   * them); sync() prunes the ones that are really gone.
+   */
+  const showNextPopup = () => {
+    const { popupId, liveQueue, incoming } = get();
+    const open = new Set(incoming.map((r) => r.id));
+    if (popupId && open.has(popupId)) return; // don't replace one they're looking at
+    const next = liveQueue.find((id) => open.has(id));
+    set({
+      popupId: next ?? null,
+      popupLive: !!next,
+      liveQueue: next ? liveQueue.filter((id) => id !== next) : liveQueue,
+    });
+  };
+
+  const dropIncoming = (requestId: string) => {
     set((s) => ({
       incoming: s.incoming.filter((r) => r.id !== requestId),
+      liveQueue: s.liveQueue.filter((id) => id !== requestId),
       popupId: s.popupId === requestId ? null : s.popupId,
     }));
-
-  /** Pops the newest request the volunteer hasn't been shown yet. */
-  const popNewest = (list: RequestSummary[]) => {
-    const { popupId, poppedIds } = get();
-    if (popupId) return; // don't replace one they're looking at
-    const fresh = list.find((r) => !poppedIds.includes(r.id));
-    if (fresh) set({ popupId: fresh.id, poppedIds: [...poppedIds, fresh.id] });
+    showNextPopup();
   };
+
+  /** Job ended without the volunteer: no "cancelled" card — clear it and pop a message. */
+  const endJob = (job: VolunteerJob, kind: EndedJob['kind']) =>
+    set({ job: null, endedJob: endedJobFrom(job, kind), notice: null, busy: null });
+
+  const canReceive = () => get().available && !isActive(get().job);
 
   return {
     ...initial,
 
     setAvailable: (available) =>
-      set(available ? { available } : { available, incoming: [], popupId: null }),
+      set(available ? { available } : { available, incoming: [], popupId: null, liveQueue: [] }),
 
     sync: async () => {
-      const { available, job, syncing, feedUnavailable } = get();
-      if (!available || isActive(job) || syncing || feedUnavailable) return;
+      const { syncing, feedUnavailable } = get();
+      if (!canReceive() || feedUnavailable) return;
+      if (syncing) {
+        syncAgain = true; // pick up whatever arrived meanwhile
+        return;
+      }
       set({ syncing: true });
+      syncAgain = false;
       try {
         const list = await requestService.listIncoming();
         // Re-check: they may have gone offline or accepted something meanwhile.
-        if (!get().available || isActive(get().job)) return set({ syncing: false });
-        const popupId = get().popupId;
-        set({
-          incoming: list,
+        if (!canReceive()) return set({ syncing: false, liveQueue: [] });
+        const ids = new Set(list.map((r) => r.id));
+        set((s) => ({
+          incoming: newestFirst(mergeKnown(list, s.incoming)),
           syncing: false,
           lastSyncedAt: Date.now(),
-          // Close the pop-up if that request was taken / cancelled / expired.
-          popupId: popupId && list.some((r) => r.id === popupId) ? popupId : null,
-        });
-        popNewest(list);
+          // Every id queued before this fetch started is in it unless it's gone
+          // (server emits after commit). Ids queued during the fetch wait for the re-sync.
+          liveQueue: syncAgain ? s.liveQueue : s.liveQueue.filter((id) => ids.has(id)),
+        }));
+        // Closes the pop-up if that request was taken / cancelled / expired, and pops
+        // a socket-delivered request if one is waiting. Never pops anything else.
+        showNextPopup();
       } catch (error) {
-        // 404: this backend doesn't have the endpoint yet — stop asking.
-        // Anything else (offline, server asleep): keep what we have, next poll retries.
+        // 404: this backend doesn't have the endpoint — stop asking.
+        // Anything else (offline, server asleep): keep what we have, the next resync retries.
         const missing = isAxiosError(error) && error.response?.status === 404;
         set({ syncing: false, ...(missing && { feedUnavailable: true }) });
+        showNextPopup();
+      }
+      if (syncAgain) {
+        syncAgain = false;
+        void get().sync();
       }
     },
 
@@ -161,6 +252,7 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
           },
           incoming: [],
           popupId: null,
+          liveQueue: [],
         });
       } catch {
         // Nothing to restore, or offline — the volunteer simply sees the normal home.
@@ -174,18 +266,12 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
         const d = await requestService.getDetail(job.request.id);
         const current = get().job;
         if (!current || current.request.id !== job.request.id || !isActive(current)) return;
-        const who = requesterName(current.request);
 
         if (d.status === 'cancelled' || d.status === 'expired' || !d.myAssignment) {
-          set({
-            job: { ...current, status: 'cancelled' },
-            notice:
-              d.status === 'expired'
-                ? 'This request expired.'
-                : d.myAssignment
-                  ? `${who} cancelled this request.`
-                  : 'You are no longer assigned to this request.',
-          });
+          endJob(
+            current,
+            d.status === 'expired' ? 'expired' : d.status === 'cancelled' ? 'cancelled' : 'removed',
+          );
         } else if (d.status === 'completed') {
           set({ job: { ...current, status: 'completed' } });
         } else {
@@ -200,14 +286,29 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
         }
       } catch (error) {
         // 404: the request is gone or no longer visible to us.
-        if (isAxiosError(error) && error.response?.status === 404) {
-          set({ job: { ...job, status: 'cancelled' }, notice: 'This request is no longer available.' });
+        const current = get().job;
+        if (
+          isAxiosError(error) &&
+          error.response?.status === 404 &&
+          current?.request.id === job.request.id &&
+          isActive(current)
+        ) {
+          endJob(current, 'removed');
         }
       }
     },
 
-    openPopup: (requestId) => set({ popupId: requestId }),
-    closePopup: () => set({ popupId: null }),
+    // Tapping a card: details only, no ringtone.
+    openPopup: (requestId) =>
+      set((s) => ({
+        popupId: requestId,
+        popupLive: false,
+        liveQueue: s.liveQueue.filter((id) => id !== requestId),
+      })),
+    closePopup: () => {
+      set({ popupId: null });
+      showNextPopup();
+    },
 
     accept: async (requestId) => {
       const request = get().incoming.find((r) => r.id === requestId);
@@ -220,6 +321,7 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
         set({
           incoming: [],
           popupId: null,
+          liveQueue: [],
           job: { request, status: 'accepted', waitingForOthers: !result.isFull },
         });
       });
@@ -240,7 +342,11 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
       if (!job) return;
       await run('start', job.request.id, async () => {
         await requestService.start(job.request.id);
-        set({ job: { ...job, status: 'in_progress', waitingForOthers: false } });
+        // The requester may have cancelled while the call was in flight.
+        const current = get().job;
+        if (current?.request.id === job.request.id && isActive(current)) {
+          set({ job: { ...current, status: 'in_progress', waitingForOthers: false } });
+        }
       });
     },
 
@@ -249,7 +355,8 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
       if (!job) return;
       await run('complete', job.request.id, async () => {
         await requestService.complete(job.request.id);
-        set({ job: { ...job, status: 'completed' } });
+        const current = get().job;
+        if (current?.request.id === job.request.id) set({ job: { ...current, status: 'completed' } });
       });
     },
 
@@ -264,14 +371,31 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
 
     clearJob: () => set({ job: null, error: null }),
     clearMessages: () => set({ error: null, notice: null }),
-    reset: () => set(initial),
+    dismissEndedJob: () => {
+      set({ endedJob: null });
+      showNextPopup(); // a request that arrived meanwhile can pop now
+    },
+    reset: () => {
+      syncAgain = false;
+      set(initial);
+    },
+
+    onNewId: (requestId) => {
+      if (!canReceive()) return;
+      set((s) => ({ liveQueue: [requestId, ...s.liveQueue.filter((id) => id !== requestId)] }));
+      // Load the full broadcast list now: shows this request on top and the others below,
+      // then pops it (see showNextPopup at the end of sync).
+      void get().sync();
+    },
 
     onNew: (summary) => {
-      const { available, job, incoming } = get();
-      if (!available || isActive(job)) return;
-      const next = [summary, ...incoming.filter((r) => r.id !== summary.id)];
-      set({ incoming: next });
-      popNewest(next);
+      if (!canReceive()) return;
+      set((s) => ({
+        incoming: newestFirst([summary, ...s.incoming.filter((r) => r.id !== summary.id)]),
+        liveQueue: [summary.id, ...s.liveQueue.filter((id) => id !== summary.id)],
+      }));
+      showNextPopup();
+      void get().sync(); // the rest of the broadcast list
     },
 
     onClosed: (requestId) => dropIncoming(requestId),
@@ -279,12 +403,7 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
     onCancelled: (requestId) => {
       dropIncoming(requestId);
       const { job } = get();
-      if (job?.request.id === requestId && isActive(job)) {
-        set({
-          job: { ...job, status: 'cancelled' },
-          notice: `${requesterName(job.request)} cancelled this request.`,
-        });
-      }
+      if (job?.request.id === requestId && isActive(job)) endJob(job, 'cancelled');
     },
 
     onConfirmed: (requestId) => {

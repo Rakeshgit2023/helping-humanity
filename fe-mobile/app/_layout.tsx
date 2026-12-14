@@ -4,17 +4,28 @@ import '@/features/location/tasks/backgroundLocation.task';
 
 import { useEffect } from 'react';
 import { Stack } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 
 import { AppProviders } from '@/providers/AppProviders';
 import { useAuthStore } from '@/store/authStore';
 
+// Keep the Helping Humanity splash visible until the saved session is restored.
+SplashScreen.preventAutoHideAsync();
+
 export default function RootLayout() {
   const restoreSession = useAuthStore((state) => state.restoreSession);
+  const sessionReady = useAuthStore(
+    (state) => state.status === 'authenticated' || state.status === 'unauthenticated',
+  );
 
   useEffect(() => {
     restoreSession();
   }, [restoreSession]);
+
+  useEffect(() => {
+    if (sessionReady) SplashScreen.hide();
+  }, [sessionReady]);
 
   return (
     <AppProviders>

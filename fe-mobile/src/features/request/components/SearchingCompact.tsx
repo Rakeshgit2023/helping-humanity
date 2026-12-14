@@ -29,6 +29,7 @@ export function SearchingCompact({
           clock={formatClock(elapsed)}
           dots={dots}
           height={190}
+          accepted={request.accepted}
         />
       </Pressable>
       <SearchProgressBar accent={cat.accent} />

@@ -7,6 +7,14 @@ export interface RadarDot {
   x: number;
   y: number;
   accent: string;
+  /** First letter of the volunteer's name, shown inside the marker. */
+  initial: string;
+  /** Real first name once accepted; "Volunteer" while still searching (name stays hidden). */
+  label: string;
+  /** "850 m" / "1.2 km" — shown under the marker. */
+  distance: string;
+  /** This volunteer accepted the request. */
+  accepted: boolean;
 }
 
 const KM_PER_DEG_LAT = 110.57;
@@ -24,12 +32,31 @@ function toDots(request: HelpRequest): RadarDot[] {
   const scale = RADIUS_SPAN_PCT / Math.max(request.broadcastRadiusKm, 0.1);
   const clamp = (n: number) => Math.min(94, Math.max(6, n));
 
-  return request.volunteers.map((v, i) => ({
-    id: v.volunteerId,
-    x: clamp(50 + (v.lng - lng0) * kmPerDegLng * scale),
-    y: clamp(50 - (v.lat - lat0) * KM_PER_DEG_LAT * scale), // north is up
-    accent: VOLUNTEER_ACCENTS[i % VOLUNTEER_ACCENTS.length],
-  }));
+  const acceptedIds = new Set(request.accepted.map((a) => a.id));
+
+  return request.volunteers.map((v, i) => {
+    // Marker always shows the name's first letter; the full name appears only after accepting.
+    const accepted = acceptedIds.has(v.volunteerId);
+    return {
+      id: v.volunteerId,
+      x: clamp(50 + (v.lng - lng0) * kmPerDegLng * scale),
+      y: clamp(50 - (v.lat - lat0) * KM_PER_DEG_LAT * scale), // north is up
+      accent: VOLUNTEER_ACCENTS[i % VOLUNTEER_ACCENTS.length],
+      initial: initialOf(v.firstName),
+      label: accepted ? v.firstName : 'Volunteer',
+      distance: formatKm(v.distanceKm),
+      accepted,
+    };
+  });
+}
+
+/** Placeholder name for a volunteer who hasn't accepted yet. */
+export function anonymousVolunteer(index: number) {
+  return `Volunteer ${index + 1}`;
+}
+
+export function initialOf(name: string | null | undefined) {
+  return name?.trim()[0]?.toUpperCase() ?? '?';
 }
 
 /** "No volunteers found yet" / "1 volunteer found" / "3 volunteers found". */

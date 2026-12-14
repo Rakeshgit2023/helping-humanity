@@ -36,11 +36,12 @@ export function useRequestEvents() {
       socketClient.on<StartedEvent>(SOCKET_EVENTS.requestStarted, req.onStarted),
       socketClient.on<CompletedEvent>(SOCKET_EVENTS.requestCompleted, req.onCompleted),
       // volunteer side
-      // The server may send the whole request, or just { requestId }. With only the id,
-      // load the pending list once (GET /request/my-broadcasts) — that pops + rings it.
+      // The server may send the whole request, or just { requestId }. Either way the
+      // broadcast list (GET /request/my-broadcasts) is loaded right away, the new request
+      // goes on top, and it pops + rings. Only this socket event ever pops a request.
       socketClient.on<RequestSummary | RequestIdEvent>(SOCKET_EVENTS.requestNew, (e) => {
         if ('title' in e) vol.onNew(e);
-        else void useVolunteerStore.getState().sync();
+        else if (e?.requestId) vol.onNewId(e.requestId);
       }),
       socketClient.on<RequestIdEvent>(SOCKET_EVENTS.requestClosed, (e) => vol.onClosed(e.requestId)),
       socketClient.on<RequestIdEvent>(SOCKET_EVENTS.requestCancelled, (e) =>
