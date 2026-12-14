@@ -946,6 +946,7 @@ import {
 } from "drizzle-orm/sql/expressions/conditions";
 import { db } from "../../../db/index.js";
 import {
+  chatParticipants,
   requestAssignments,
   requestBroadcasts,
   requestPhotos,
@@ -968,6 +969,10 @@ import { count } from "drizzle-orm/sql/functions/aggregate";
 import type { RequestIdParamInput } from "./dto/requestIdParam.dto.js";
 import type { AcceptRequestBodyInput } from "./dto/acceptRequest.dto.js";
 import { emitEvents, type SocketEvent } from "../../socket/emit.js";
+import {
+  closeRequestChat,
+  joinUserToRequestChat,
+} from "../../socket/chat-room.js";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -1166,7 +1171,7 @@ export const createRequest = withErrorHandling(
     const uploadedFiles = await uploadFilesToCloudinary(files);
 
     try {
-      return await db.transaction(async (tx) => {
+      const newRequest = await db.transaction(async (tx) => {
         const [newRequest] = await tx
           .insert(requests)
           .values({
@@ -1215,8 +1220,19 @@ export const createRequest = withErrorHandling(
           );
         }
 
+        await tx
+          .insert(chatParticipants)
+          .values({
+            requestId: newRequest.id,
+            userId: id,
+          })
+          .onConflictDoNothing();
+
         return newRequest;
       });
+
+      await joinUserToRequestChat(id, newRequest.id);
+      return newRequest;
     } catch (error) {
       await deleteFilesFromCloudinary(uploadedFiles);
       throw error;
@@ -1523,6 +1539,14 @@ export const acceptRequest = withErrorHandling(
           ),
         );
 
+      await tx
+        .insert(chatParticipants)
+        .values({
+          requestId,
+          userId: user.id,
+        })
+        .onConflictDoNothing();
+
       // 7. Sab slots bhar gaye to request "accepted", baaki broadcasts "expired"
       const nowTaken = taken + 1;
       const isFull = nowTaken >= request.totalVolunteersNeeded;
@@ -1592,6 +1616,7 @@ export const acceptRequest = withErrorHandling(
       };
     });
     emitEvents(events);
+    await joinUserToRequestChat(user.id, requestId);
     return result;
   },
 );
@@ -1774,7 +1799,7 @@ export const startRequest = withErrorHandling(
 export const declineRequest = withErrorHandling(
   "Decline request",
   async ({ requestId }: RequestIdParamInput, user: User) => {
-    const { result, events } = await db.transaction(async (tx) => {
+    const { result, events, closeChat } = await db.transaction(async (tx) => {
       // 1. Lock
       const [request] = await tx
         .select({
@@ -1850,6 +1875,7 @@ export const declineRequest = withErrorHandling(
             notified: [] as string[],
           },
           events: [] as SocketEvent[],
+          closeChat: false,
         };
       }
 
@@ -1875,6 +1901,17 @@ export const declineRequest = withErrorHandling(
           and(
             eq(requestBroadcasts.requestId, requestId),
             eq(requestBroadcasts.volunteerId, user.id),
+          ),
+        );
+
+      await tx
+        .update(chatParticipants)
+        .set({ leftAt: now })
+        .where(
+          and(
+            eq(chatParticipants.requestId, requestId),
+            eq(chatParticipants.userId, user.id),
+            isNull(chatParticipants.leftAt),
           ),
         );
 
@@ -1970,9 +2007,11 @@ export const declineRequest = withErrorHandling(
           // Reopen hua to naye volunteers ko alert
           { to: notified, event: "request:new", data: { requestId } },
         ] as SocketEvent[],
+        closeChat: completed || after?.status === "expired",
       };
     });
     emitEvents(events);
+    if (closeChat) await closeRequestChat(requestId);
     return result;
   },
 );
@@ -2127,6 +2166,7 @@ export const completeRequest = withErrorHandling(
       };
     });
     emitEvents(events);
+    if (result.requestCompleted) await closeRequestChat(requestId);
     return result;
   },
 );
@@ -2208,6 +2248,7 @@ export const cancelRequest = withErrorHandling(
       };
     });
     emitEvents(events);
+    await closeRequestChat(requestId);
     return result;
   },
 );
@@ -2217,7 +2258,7 @@ export const cancelRequest = withErrorHandling(
 export const expireOverdueRequests = withErrorHandling(
   "Expire overdue requests",
   async () => {
-    return db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       const now = new Date();
 
       const overdue = await tx
@@ -2260,6 +2301,12 @@ export const expireOverdueRequests = withErrorHandling(
 
       return { expiredRequestIds: ids };
     });
+
+    for (const requestId of result.expiredRequestIds) {
+      await closeRequestChat(requestId);
+    }
+
+    return result;
   },
 );
 

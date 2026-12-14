@@ -11,6 +11,7 @@ import {
   disconnectLocationProducer,
 } from "./app/comman/kafka/location.producer.js";
 import { initSocket } from "./app/socket/socket.js";
+import { initChatSocket } from "./app/socket/chat-socket.js";
 import { createKafkaTopics } from "./app/comman/kafka/kafka.admin.js";
 
 async function main() {
@@ -20,6 +21,7 @@ async function main() {
     const server = http.createServer(createExpressApplication());
 
     const io = initSocket(server);
+    initChatSocket(io);
 
     await connectLocationProducer();
     await startLocationConsumer();
