@@ -2,11 +2,13 @@ import { Tabs } from 'expo-router';
 import { Heart, Home, MessageCircle, User } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { selectTotalUnread, useChatStore } from '@/features/chat/store/chatStore';
 import { brand } from '@/theme';
 
 /** The four bottom tabs. Full-screen flows (raise form, live search) sit above this in a Stack. */
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const unread = useChatStore(selectTotalUnread);
 
   return (
     <Tabs
@@ -43,6 +45,8 @@ export default function TabsLayout() {
         name="activity/index"
         options={{
           title: 'Activity',
+          tabBarBadge: unread > 0 ? (unread > 9 ? '9+' : unread) : undefined,
+          tabBarBadgeStyle: { backgroundColor: brand.clay, color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
           tabBarIcon: ({ color, size }) => <MessageCircle size={size} color={color} />,
         }}
       />

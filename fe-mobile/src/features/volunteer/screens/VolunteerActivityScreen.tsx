@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Screen } from '@/components/ui/Screen';
 import { Header } from '@/components/layout/Header';
+import { ChatEntryCard } from '@/features/chat/components/ChatEntryCard';
 import { CancelReasonSheet } from '@/features/request/components/CancelReasonSheet';
 import { PriorityTag, StatusPill } from '@/features/request/components/Tags';
 import { VOLUNTEER_CANCEL_REASONS, type CancelReason } from '@/features/request/constants/cancelReasons';
@@ -186,6 +187,14 @@ export function VolunteerActivityScreen() {
             </View>
           )}
         </View>
+
+        <ChatEntryCard
+          requestId={r.id}
+          title={`Chat with ${requesterName(r, 'the requester')}`}
+          hint="Let them know you're on the way"
+          accent={brand.teal}
+          readOnly={!active}
+        />
       </ScrollView>
 
       <CancelReasonSheet

@@ -12,4 +12,7 @@ export const ROUTES = {
 export const requestFormRoute = (category: string) =>
   ({ pathname: '/(protected)/request/form', params: { category } }) as const;
 
+export const chatRoute = (requestId: string) =>
+  ({ pathname: '/(protected)/chat/[requestId]', params: { requestId } }) as const;
+
 export type AppRoute = (typeof ROUTES)[keyof typeof ROUTES];

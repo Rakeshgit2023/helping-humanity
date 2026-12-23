@@ -23,6 +23,10 @@ export const ENDPOINTS = {
     complete: (id: string) => `/request/${id}/complete`,
     cancel: (id: string) => `/request/${id}/cancel`,
   },
+  chat: {
+    history: (requestId: string) => `/request/${requestId}/chat/history`,
+    send: (requestId: string) => `/request/${requestId}/chat/messages`,
+  },
   user: {
     profile: '/users/me',
     updateProfile: '/users/me',

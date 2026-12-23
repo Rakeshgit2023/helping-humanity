@@ -23,6 +23,15 @@ export const SOCKET_EVENTS = {
   requestVolunteerLeft: 'request:volunteer_left',
   requestStarted: 'request:started',
   requestCompleted: 'request:completed',
+  // Request chat (room id = request id)
+  chatJoin: 'chat:join',
+  chatMessage: 'chat:message',
+  chatClosed: 'chat:closed',
+  /** Needs the server to relay it to the room (see chat-socket.ts). Ignored until then. */
+  chatTyping: 'chat:typing',
+  chatError: 'chat:error',
+  chatParticipantJoined: 'chat:participant_joined',
+  chatParticipantLeft: 'chat:participant_left',
 } as const;
 
 export const LOCATION_TRACKING = {

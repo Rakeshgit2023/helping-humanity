@@ -1,6 +1,7 @@
 import { Redirect, Stack } from 'expo-router';
 
 import { Loading } from '@/components/ui/Loading';
+import { useChatEvents } from '@/features/chat/hooks/useChatEvents';
 import { useLocationSharing } from '@/features/location/hooks/useLocationSharing';
 import { useRequestEvents } from '@/features/request/hooks/useRequestEvents';
 import { useRequestStatusPoll } from '@/features/request/hooks/useRequestStatusPoll';
@@ -21,6 +22,7 @@ export default function ProtectedLayout() {
 
   useLocationSharing();
   useRequestEvents();
+  useChatEvents();
   useIncomingFeed();
   useRequestStatusPoll();
   useOpenRequestFromNotification(status === 'authenticated' && isVolunteer);
@@ -46,6 +48,7 @@ export default function ProtectedLayout() {
         <Stack.Screen name="request/form" />
         {/* Search keeps running in the background, so no swipe-back away from it by accident */}
         <Stack.Screen name="request/flow" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="chat/[requestId]" />
       </Stack>
       {/* Volunteers: "new request nearby" / "request cancelled" pop over whatever tab is open */}
       {isVolunteer && <IncomingRequestPopup />}

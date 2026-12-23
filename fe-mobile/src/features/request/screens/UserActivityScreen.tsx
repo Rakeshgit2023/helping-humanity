@@ -9,6 +9,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Screen } from '@/components/ui/Screen';
 import { Header } from '@/components/layout/Header';
 import { ROUTES } from '@/constants/routes';
+import { ChatEntryCard } from '@/features/chat/components/ChatEntryCard';
 import { brand } from '@/theme';
 
 import { CancelReasonSheet } from '../components/CancelReasonSheet';
@@ -63,6 +64,13 @@ export function UserActivityScreen() {
     setCancelFor(request.id);
   };
   const cancelOpen = canCancel && cancelFor === request.id;
+
+  // Chat opens once someone has accepted; after the request ends it stays readable.
+  const helpers = request.accepted;
+  const chatTitle =
+    helpers.length === 1
+      ? `Chat with ${helpers[0].name.split(' ')[0]}`
+      : `Chat with your ${helpers.length} volunteers`;
 
   return (
     <Screen padded={false} backgroundClassName="bg-paper">
@@ -133,6 +141,16 @@ export function UserActivityScreen() {
             <SearchingCompact request={request} onExpand={expand} />
           )}
         </View>
+
+        {helpers.length > 0 && (
+          <ChatEntryCard
+            requestId={request.id}
+            title={chatTitle}
+            hint="Share a landmark or anything that helps them reach you"
+            accent={brand.teal}
+            readOnly={over}
+          />
+        )}
 
         {canCancel && (
           <ActionButton
