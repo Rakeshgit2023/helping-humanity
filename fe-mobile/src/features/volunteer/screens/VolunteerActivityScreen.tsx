@@ -1,17 +1,22 @@
-import { CheckCircle2, Clock, MapPin, Navigation, Play, X } from 'lucide-react-native';
+import { router } from 'expo-router';
+import { CheckCircle2, Clock, Home, MapPin, Navigation, Play, Star, Users, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { Image, ScrollView, Text, View } from 'react-native';
 
 import { ActionButton } from '@/components/ui/ActionButton';
 import { Banner } from '@/components/ui/Banner';
-import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Screen } from '@/components/ui/Screen';
 import { Header } from '@/components/layout/Header';
+import { ROUTES } from '@/constants/routes';
 import { ChatEntryCard } from '@/features/chat/components/ChatEntryCard';
 import { CancelReasonSheet } from '@/features/request/components/CancelReasonSheet';
 import { PriorityTag, StatusPill } from '@/features/request/components/Tags';
 import { VOLUNTEER_CANCEL_REASONS, type CancelReason } from '@/features/request/constants/cancelReasons';
+import { MyReportCard } from '@/features/review/components/MyReportCard';
+import { useJobTeam, useRequestReports } from '@/features/review/hooks/useReviews';
+import { teammatesLabel } from '@/features/review/utils/team';
+import { useAuthStore } from '@/store/authStore';
 import { brand } from '@/theme';
 
 import { useVolunteerStore } from '../store/volunteerStore';
@@ -19,11 +24,16 @@ import { describeRequest, openDirections, requesterName } from '../utils/summary
 
 export function VolunteerActivityScreen() {
   // A job the requester cancels is cleared from here at once; JobEndedPopup tells the volunteer.
-  const { job, busy, error, notice, start, complete, dropOut, clearMessages } = useVolunteerStore();
+  const { job, busy, error, notice, start, dropOut, clearJob, clearMessages } = useVolunteerStore();
   /** Job the reason sheet is open for. An id, so it can never carry over to another job. */
   const [cancelFor, setCancelFor] = useState<string | null>(null);
-  /** Job the "complete?" confirmation is open for (same reason as above: an id, not a boolean). */
-  const [completeFor, setCompleteFor] = useState<string | null>(null);
+  // Finished job: the report (and the requester's review) from the server — survives a restart
+  // and catches a review that arrived while the socket was down.
+  const done = job?.status === 'completed';
+  const reports = useRequestReports(job?.request.id, done);
+  const myId = useAuthStore((s) => s.user?.id);
+  // Teammates on this job: one of us submits the work report for everyone.
+  const team = useJobTeam(job?.request.id, !!job && !done);
 
   if (!job) {
     return (
@@ -49,14 +59,17 @@ export function VolunteerActivityScreen() {
   const handleCancel = async (reason: CancelReason) => {
     if (await dropOut(reason)) setCancelFor(null);
   };
+  // Completing needs proof: photos + a note, on their own screen.
   const askComplete = () => {
     clearMessages();
-    setCompleteFor(r.id);
+    router.push(ROUTES.completeJob);
   };
-  const handleComplete = async () => {
-    await complete();
-    // Close either way: on failure the error banner explains what went wrong.
-    setCompleteFor(null);
+  const report = reports.data?.[0] ?? job.report ?? null;
+  const who = requesterName(r, 'The requester');
+  const teammates = teammatesLabel(team, myId);
+  const findNew = () => {
+    clearJob();
+    router.navigate(ROUTES.home);
   };
 
   return (
@@ -112,6 +125,16 @@ export function VolunteerActivityScreen() {
             </Text>
           </View>
 
+          {active && !!teammates && (
+            <View className="mt-3 flex-row items-center gap-2 rounded-xl bg-teal-soft px-3 py-2.5">
+              <Users size={14} color={brand.teal} />
+              <Text className="flex-1 text-xs font-semibold text-teal">
+                Team job with {teammates}. When the work is done, one of you submits the report for
+                everyone.
+              </Text>
+            </View>
+          )}
+
           {active && job.waitingForOthers && (
             <View className="mt-3 flex-row items-center gap-2 rounded-xl bg-marigold-soft px-3 py-2.5">
               <Clock size={14} color="#8a5c1e" />
@@ -137,11 +160,9 @@ export function VolunteerActivityScreen() {
               ) : (
                 <ActionButton
                   label="Mark as complete"
-                  loadingLabel="Completing…"
                   icon={CheckCircle2}
                   variant="success"
                   size="lg"
-                  loading={isBusy('complete')}
                   disabled={!!busy}
                   onPress={askComplete}
                 />
@@ -160,7 +181,6 @@ export function VolunteerActivityScreen() {
                     label="Complete"
                     icon={CheckCircle2}
                     variant="successSoft"
-                    loading={isBusy('complete')}
                     disabled={!!busy || job.waitingForOthers}
                     onPress={askComplete}
                   />
@@ -180,13 +200,20 @@ export function VolunteerActivityScreen() {
           )}
 
           {job.status === 'completed' && (
-            <View className="mt-4 gap-3">
-              <Text className="text-center text-sm font-semibold text-leaf">
-                Thank you! You helped {requesterName(r, 'someone nearby')} 🎉
-              </Text>
-            </View>
+            <Text className="mt-3 text-center text-sm font-semibold text-leaf">
+              Thank you! You helped {requesterName(r, 'someone nearby')} 🎉
+            </Text>
           )}
         </View>
+
+        {done && report && <MyReportCard report={report} who={who} myId={myId} />}
+
+        {done && (
+          <View className="flex-row gap-2.5">
+            <ActionButton flex={1} label="My reviews" icon={Star} variant="outline" onPress={() => router.navigate(ROUTES.impact)} />
+            <ActionButton flex={1} label="New requests" icon={Home} variant="primary" onPress={findNew} />
+          </View>
+        )}
 
         <ChatEntryCard
           requestId={r.id}
@@ -208,18 +235,6 @@ export function VolunteerActivityScreen() {
         error={error}
         onClose={() => setCancelFor(null)}
         onConfirm={handleCancel}
-      />
-
-      <ConfirmDialog
-        visible={active && completeFor === r.id}
-        title="Complete this request?"
-        message="Are you sure you want to complete the request?"
-        confirmLabel="Yes"
-        cancelLabel="No"
-        variant="success"
-        busy={isBusy('complete')}
-        onCancel={() => setCompleteFor(null)}
-        onConfirm={handleComplete}
       />
     </Screen>
   );

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ChevronRight, MessageCircle } from 'lucide-react-native';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 
@@ -9,12 +9,14 @@ import { useAuthStore } from '@/store/authStore';
 import { brand } from '@/theme';
 
 import { useChatStore } from '../store/chatStore';
-import { timeLabel } from '../utils/chatRows';
+import { chatWithTitle, otherSenderNames, timeLabel } from '../utils/chatRows';
 
 interface ChatEntryCardProps {
   requestId: string;
-  /** "Chat with Anita" */
-  title: string;
+  /** "Chat with Anita". Leave out to name whoever has written in the chat. */
+  title?: string;
+  /** Used when there's no title and nobody else has written yet. */
+  fallbackTitle?: string;
   /** Shown when there are no messages yet. */
   hint: string;
   accent: string;
@@ -26,11 +28,23 @@ interface ChatEntryCardProps {
  * The way into a request chat from Activity: last message, unread count, one tap to open.
  * Loads the latest messages quietly so the preview is there before the chat is opened.
  */
-export function ChatEntryCard({ requestId, title, hint, accent, readOnly }: ChatEntryCardProps) {
+export function ChatEntryCard({
+  requestId,
+  title: givenTitle,
+  fallbackTitle = 'Open chat',
+  hint,
+  accent,
+  readOnly,
+}: ChatEntryCardProps) {
   const myId = useAuthStore((s) => s.user?.id);
   const room = useChatStore((s) => s.rooms[requestId]);
   const last = room?.messages[room.messages.length - 1];
   const unread = room?.unread ?? 0;
+  const messages = room?.messages;
+  const title = useMemo(
+    () => givenTitle ?? chatWithTitle(otherSenderNames(messages ?? [], myId), fallbackTitle),
+    [givenTitle, messages, myId, fallbackTitle],
+  );
 
   useEffect(() => {
     const r = useChatStore.getState().rooms[requestId];

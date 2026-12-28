@@ -1,6 +1,8 @@
 import { apiClient } from '@/services/api/client';
 import { ENDPOINTS } from '@/services/api/endpoints';
 
+import type { WorkReportDraft } from '@/features/review/types/review.types';
+
 import type { CancelReason } from '../constants/cancelReasons';
 import type { BroadcastItem, RequestDetail, RequestSummary } from '../types/events.types';
 import type {
@@ -62,6 +64,19 @@ export interface CompleteResult {
   requestCompleted: boolean;
   remainingVolunteers: number;
   expiredVolunteerIds: string[];
+  /** The work report the requester will now review. */
+  report: SubmittedReport;
+}
+
+export interface SubmittedReport {
+  id: string;
+  status: 'pending_review';
+  note: string;
+  photos: string[];
+  submittedAt: string;
+  volunteer: { id: string; firstName: string; lastName: string | null };
+  /** Everyone this report covers — on a team job, one submit completes it for all. */
+  team: { id: string; firstName: string; lastName: string | null }[];
 }
 
 export interface CancelResult {
@@ -219,7 +234,23 @@ const start = (id: string) => post<StartResult>(ENDPOINTS.request.start(id));
 const decline = (id: string, reason?: CancelReason) =>
   post<DeclineResult>(ENDPOINTS.request.decline(id), reasonBody(reason));
 
-const complete = (id: string) => post<CompleteResult>(ENDPOINTS.request.complete(id));
+/**
+ * POST /request/{id}/complete — multipart: the volunteer's note + 1–3 proof photos (`files`).
+ * The job is done for the volunteer right away; the requester then reviews it.
+ */
+async function complete(id: string, report: WorkReportDraft): Promise<CompleteResult> {
+  const form = new FormData();
+  form.append('note', report.note.trim());
+  report.photos.forEach((p) => {
+    form.append('files', { uri: p.uri, name: p.name, type: p.type } as unknown as Blob);
+  });
+  const { data } = await apiClient.post<ApiEnvelope<CompleteResult>>(
+    ENDPOINTS.request.complete(id),
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' }, timeout: UPLOAD_TIMEOUT_MS },
+  );
+  return data.data;
+}
 
 export const requestService = {
   createRequest,

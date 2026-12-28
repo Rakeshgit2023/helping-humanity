@@ -128,6 +128,28 @@ export const initChatSocket = (io: Server): void => {
       }
     });
 
+    // "Typing…" indicator: relayed to the others in the room, never stored.
+    // Only sockets already in the room (requester / accepted volunteers) can send it.
+    socket.on("chat:typing", (payload: unknown) => {
+      try {
+        const requestId = getRequestId(payload);
+        if (!socket.rooms.has(requestId)) return;
+        const typing =
+          !!payload &&
+          typeof payload === "object" &&
+          "typing" in payload &&
+          payload.typing === true;
+        socket.to(requestId).emit("chat:typing", {
+          requestId,
+          userId: user.id,
+          firstName: user.firstName,
+          typing,
+        });
+      } catch {
+        // Bad payload: a typing hint isn't worth an error.
+      }
+    });
+
     void (async () => {
       await socket.join(`user:${user.id}`);
       const requestIds = await chatService.chatRoomsForUser(user.id);

@@ -1,8 +1,12 @@
 import { ChevronRight, LogOut, MapPin, ShieldCheck } from 'lucide-react-native';
+import { router } from 'expo-router';
 import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
+import { ROUTES } from '@/constants/routes';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { VolunteerStatsCard } from '@/features/review/components/VolunteerStatsCard';
+import { useMyWork } from '@/features/review/hooks/useReviews';
 import { AvailabilityToggle } from '@/features/volunteer/components/AvailabilityToggle';
 import { useVolunteerStore } from '@/features/volunteer/store/volunteerStore';
 import { useLocationStore } from '@/store/locationStore';
@@ -11,6 +15,8 @@ import { brand } from '@/theme';
 export default function ProfileScreen() {
   const { user, logout } = useAuth();
   const isVolunteer = user?.role === 'volunteer';
+  // Volunteer's rating & reviews live here for now (moved off the Home screen).
+  const work = useMyWork(isVolunteer);
   const available = useVolunteerStore((s) => s.available);
   const setAvailable = useVolunteerStore((s) => s.setAvailable);
   const permission = useLocationStore((s) => s.permission);
@@ -54,6 +60,16 @@ export default function ProfileScreen() {
             <AvailabilityToggle available={available} onToggle={() => setAvailable(!available)} />
           )}
         </View>
+
+        {isVolunteer && (
+          <View className="mb-4">
+            <VolunteerStatsCard
+              data={work.data}
+              loading={work.isLoading}
+              onPress={() => router.navigate(ROUTES.impact)}
+            />
+          </View>
+        )}
 
         <Text className="mb-2 mt-2 text-sm font-bold text-ink">Settings</Text>
         <View className="overflow-hidden rounded-xl border border-line bg-white">

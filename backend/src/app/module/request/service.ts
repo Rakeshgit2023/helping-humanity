@@ -946,7 +946,11 @@ import {
 } from "drizzle-orm/sql/expressions/conditions";
 import { db } from "../../../db/index.js";
 import {
+  category,
   chatParticipants,
+  completionReportMembers,
+  completionReportPhotos,
+  completionReports,
   requestAssignments,
   requestBroadcasts,
   requestPhotos,
@@ -968,6 +972,8 @@ import { sql } from "drizzle-orm/sql/sql";
 import { count } from "drizzle-orm/sql/functions/aggregate";
 import type { RequestIdParamInput } from "./dto/requestIdParam.dto.js";
 import type { AcceptRequestBodyInput } from "./dto/acceptRequest.dto.js";
+import type { CompleteRequestBodyInput } from "./dto/completeRequest.dto.js";
+import type { ReviewReportBodyInput } from "./dto/reviewReport.dto.js";
 import { emitEvents, type SocketEvent } from "../../socket/emit.js";
 import {
   closeRequestChat,
@@ -2016,158 +2022,258 @@ export const declineRequest = withErrorHandling(
   },
 );
 
+// Team ka koi bhi ek volunteer kaam khatam karke proof (photos + note) bhejta hai — poori team ke liye.
+// Sabke assignments yahin complete (sab naye request le sakte hain), request "completed",
+// par kaam "verified" tabhi hota hai jab requester review kare (reviewReport) — sabke liye ek saath.
 export const completeRequest = withErrorHandling(
   "Complete request",
-  async ({ requestId }: RequestIdParamInput, user: User) => {
-    const { result, events } = await db.transaction(async (tx) => {
-      // 1. Lock
-      const [request] = await tx
-        .select({
-          id: requests.id,
-          requesterId: requests.requesterId,
-          status: requests.status,
-        })
-        .from(requests)
-        .where(eq(requests.id, requestId))
-        .for("update");
+  async (
+    { requestId, note }: CompleteRequestBodyInput,
+    user: User,
+    files: Express.Multer.File[] = [],
+  ) => {
+    // Pehle saste checks, taaki galat request par Cloudinary upload na ho
+    const [precheck] = await db
+      .select({ status: requests.status })
+      .from(requests)
+      .innerJoin(
+        requestAssignments,
+        and(
+          eq(requestAssignments.requestId, requests.id),
+          eq(requestAssignments.volunteerId, user.id),
+          isNull(requestAssignments.completedAt),
+          isNull(requestAssignments.cancelledAt),
+        ),
+      )
+      .where(eq(requests.id, requestId));
 
-      if (!request) throw ApiError.notFound("Request not found");
-
-      // accepted par bhi complete allow (volunteer ne start nahi dabaya par kaam kar diya)
-      if (!["accepted", "in_progress"].includes(request.status)) {
-        throw ApiError.badRequest(
-          request.status === "completed"
-            ? "Request is already completed"
-            : request.status === "broadcasted"
-              ? "Waiting for all volunteers to accept"
-              : `Request is ${request.status}`,
+    if (!precheck) {
+      // Team ke kisi aur ne pehle hi submit kar diya? To saaf batao
+      const [already] = await db
+        .select({ firstName: users.firstName })
+        .from(completionReportMembers)
+        .innerJoin(
+          completionReports,
+          eq(completionReports.id, completionReportMembers.reportId),
+        )
+        .innerJoin(users, eq(users.id, completionReports.volunteerId))
+        .where(
+          and(
+            eq(completionReports.requestId, requestId),
+            eq(completionReportMembers.volunteerId, user.id),
+          ),
+        )
+        .limit(1);
+      if (already) {
+        throw ApiError.conflict(
+          `${already.firstName} already submitted the work for your team`,
         );
       }
+      throw ApiError.badRequest("You have no active assignment on this request");
+    }
+    if (files.length === 0) {
+      throw ApiError.badRequest("Add at least one photo of the completed work");
+    }
 
-      // 2. Is volunteer ki active assignment honi chahiye
-      const [assignment] = await tx
-        .select({ inProgressAt: requestAssignments.inProgressAt })
-        .from(requestAssignments)
-        .where(
-          and(
-            eq(requestAssignments.requestId, requestId),
-            eq(requestAssignments.volunteerId, user.id),
-            isNull(requestAssignments.completedAt),
-            isNull(requestAssignments.cancelledAt),
-          ),
-        );
+    const uploadedFiles = await uploadFilesToCloudinary(files);
 
-      if (!assignment) {
-        throw ApiError.badRequest(
-          "You have no active assignment on this request",
-        );
-      }
+    let committed: Awaited<ReturnType<typeof saveCompletion>>;
+    try {
+      committed = await saveCompletion();
+    } catch (error) {
+      // Kuch save nahi hua: upload ki hui photos hata do
+      await deleteFilesFromCloudinary(uploadedFiles);
+      throw error;
+    }
 
-      const now = new Date();
+    // Commit ho chuka hai: ab yahan error aaye to bhi photos report ki hain, delete nahi karni,
+    // aur volunteer ko error nahi dikhana (kaam save ho chuka hai), sirf log
+    const { result, events } = committed;
+    try {
+      emitEvents(events);
+      await closeRequestChat(requestId);
+    } catch (error) {
+      console.error("Post-commit notify failed for completed request", requestId, error);
+    }
+    return result;
 
-      // 3. Assignment complete (start nahi kiya tha to ab set)
-      await tx
-        .update(requestAssignments)
-        .set({
-          completedAt: now,
-          inProgressAt: assignment.inProgressAt ?? now,
-        })
-        .where(
-          and(
-            eq(requestAssignments.requestId, requestId),
-            eq(requestAssignments.volunteerId, user.id),
-          ),
-        );
+    async function saveCompletion() {
+      return db.transaction(async (tx) => {
+        // 1. Lock: is request par ek hi submit ek waqt me (team ke do log saath dabayein to bhi)
+        const [request] = await tx
+          .select({
+            id: requests.id,
+            requesterId: requests.requesterId,
+            status: requests.status,
+          })
+          .from(requests)
+          .where(eq(requests.id, requestId))
+          .for("update");
 
-      // 4. Aur koi volunteer abhi kaam kar raha hai?
-      const [remainingRow] = await tx
-        .select({ remaining: count() })
-        .from(requestAssignments)
-        .where(
-          and(
-            eq(requestAssignments.requestId, requestId),
-            isNull(requestAssignments.completedAt),
-            isNull(requestAssignments.cancelledAt),
-          ),
-        );
+        if (!request) throw ApiError.notFound("Request not found");
 
-      const remaining = remainingRow?.remaining ?? 0;
-
-      if (remaining > 0) {
-        // request accepted thi to ab kaam shuru maano
-        if (request.status === "accepted") {
-          await tx
-            .update(requests)
-            .set({ status: "in_progress" })
-            .where(eq(requests.id, requestId));
+        // accepted par bhi complete allow (volunteer ne start nahi dabaya par kaam kar diya)
+        if (!["accepted", "in_progress"].includes(request.status)) {
+          throw ApiError.badRequest(
+            request.status === "completed"
+              ? "Request is already completed"
+              : request.status === "broadcasted"
+                ? "Waiting for all volunteers to accept"
+                : `Request is ${request.status}`,
+          );
         }
+
+        // 2. Team: is request ke sab active volunteers (submit karne wala bhi inme hona chahiye)
+        const team = await tx
+          .select({
+            volunteerId: requestAssignments.volunteerId,
+            inProgressAt: requestAssignments.inProgressAt,
+            firstName: users.firstName,
+            lastName: users.lastName,
+          })
+          .from(requestAssignments)
+          .innerJoin(users, eq(users.id, requestAssignments.volunteerId))
+          .where(
+            and(
+              eq(requestAssignments.requestId, requestId),
+              isNull(requestAssignments.completedAt),
+              isNull(requestAssignments.cancelledAt),
+            ),
+          )
+          .orderBy(requestAssignments.acceptedAt);
+
+        if (!team.some((m) => m.volunteerId === user.id)) {
+          throw ApiError.badRequest(
+            "You have no active assignment on this request",
+          );
+        }
+
+        const now = new Date();
+        const teamIds = team.map((m) => m.volunteerId);
+
+        // 3. Sabke assignments complete (jisne start nahi kiya tha uska inProgressAt bhi ab)
+        await tx
+          .update(requestAssignments)
+          .set({
+            completedAt: now,
+            inProgressAt: sql`coalesce(${requestAssignments.inProgressAt}, ${now})`,
+          })
+          .where(
+            and(
+              eq(requestAssignments.requestId, requestId),
+              inArray(requestAssignments.volunteerId, teamIds),
+            ),
+          );
+
+        // 4. Ek work report poori team ke liye + proof photos
+        const [report] = await tx
+          .insert(completionReports)
+          .values({
+            requestId,
+            volunteerId: user.id,
+            note,
+            submittedAt: now,
+          })
+          .returning({
+            id: completionReports.id,
+            status: completionReports.status,
+            submittedAt: completionReports.submittedAt,
+          });
+
+        if (!report) throw ApiError.internal("Failed to save work report");
+
+        await tx.insert(completionReportMembers).values(
+          teamIds.map((volunteerId) => ({ reportId: report.id, volunteerId })),
+        );
+
+        await tx.insert(completionReportPhotos).values(
+          uploadedFiles.map((file) => ({
+            reportId: report.id,
+            photoUrl: file.url,
+          })),
+        );
+
+        // 5. Request completed + pending broadcasts expire
+        await tx
+          .update(requests)
+          .set({ status: "completed" })
+          .where(eq(requests.id, requestId));
+
+        const expired = await tx
+          .update(requestBroadcasts)
+          .set({ status: "expired" })
+          .where(
+            and(
+              eq(requestBroadcasts.requestId, requestId),
+              inArray(requestBroadcasts.status, ["sent", "seen"]),
+            ),
+          )
+          .returning({ volunteerId: requestBroadcasts.volunteerId });
+
+        const expiredVolunteerIds = expired.map((r) => r.volunteerId);
+
+        const submittedBy = {
+          id: user.id,
+          firstName: user.firstName,
+          lastName: user.lastName,
+        };
+        // Submit karne wala pehle, baaki accept ke order me (lists me bhi yahi order)
+        const teamPublic = [
+          ...team.filter((m) => m.volunteerId === user.id),
+          ...team.filter((m) => m.volunteerId !== user.id),
+        ].map((m) => ({
+          id: m.volunteerId,
+          firstName: m.firstName,
+          lastName: m.lastName,
+        }));
+        const reportPayload = {
+          id: report.id,
+          status: report.status,
+          note,
+          photos: uploadedFiles.map((f) => f.url),
+          submittedAt: report.submittedAt,
+          volunteer: submittedBy, // jisne submit kiya
+          team: teamPublic, // jinka kaam cover hua (submit karne wala bhi)
+        };
+        const teammates = teamIds.filter((id) => id !== user.id);
 
         return {
           result: {
             requestId,
-            requestCompleted: false,
-            remainingVolunteers: remaining,
-            expiredVolunteerIds: [] as string[],
+            requestCompleted: true,
+            remainingVolunteers: 0,
+            expiredVolunteerIds,
+            report: reportPayload,
           },
           events: [
+            // Requester: kaam ho gaya, review karo
             {
               to: [request.requesterId],
               event: "request:completed",
               data: {
                 requestId,
-                requestCompleted: false,
-                status: "in_progress",
+                requestCompleted: true,
+                status: "completed",
                 volunteerId: user.id,
+                reviewNeeded: true,
+                report: reportPayload,
               },
+            },
+            // Baaki team: tumhare saathi ne sabke liye submit kar diya
+            {
+              to: teammates,
+              event: "request:team_submitted",
+              data: { requestId, submittedBy, report: reportPayload },
+            },
+            {
+              to: expiredVolunteerIds,
+              event: "request:closed",
+              data: { requestId },
             },
           ] as SocketEvent[],
         };
-      }
-
-      // 5. Sab ho gaya: request completed + pending broadcasts expire
-      await tx
-        .update(requests)
-        .set({ status: "completed" })
-        .where(eq(requests.id, requestId));
-
-      const expired = await tx
-        .update(requestBroadcasts)
-        .set({ status: "expired" })
-        .where(
-          and(
-            eq(requestBroadcasts.requestId, requestId),
-            inArray(requestBroadcasts.status, ["sent", "seen"]),
-          ),
-        )
-        .returning({ volunteerId: requestBroadcasts.volunteerId });
-
-      const expiredVolunteerIds = expired.map((r) => r.volunteerId);
-
-      return {
-        result: {
-          requestId,
-          requestCompleted: true,
-          remainingVolunteers: 0,
-          expiredVolunteerIds,
-        },
-        events: [
-          {
-            to: [request.requesterId],
-            event: "request:completed",
-            data: {
-              requestId,
-              requestCompleted: true,
-              status: "completed",
-              volunteerId: user.id,
-            },
-          },
-          { to: expiredVolunteerIds, event: "request:closed", data: { requestId } },
-        ] as SocketEvent[],
-      };
-    });
-    emitEvents(events);
-    if (result.requestCompleted) await closeRequestChat(requestId);
-    return result;
+      });
+    }
   },
 );
 
@@ -2391,8 +2497,11 @@ export const requestDetail = withErrorHandling(
 
     const isRequester = request.requesterId === user.id;
     let myBroadcastStatus: string | null = null;
-    let myAssignment: { acceptedAt: Date; inProgressAt: Date | null } | null =
-      null;
+    let myAssignment: {
+      acceptedAt: Date;
+      inProgressAt: Date | null;
+      completedAt: Date | null;
+    } | null = null;
 
     if (!isRequester && user.role !== "admin") {
       const [broadcast] = await db
@@ -2417,6 +2526,8 @@ export const requestDetail = withErrorHandling(
         .select({
           acceptedAt: requestAssignments.acceptedAt,
           inProgressAt: requestAssignments.inProgressAt,
+          // set = volunteer ne report bhej diya (request abhi bhi in_progress ho sakti hai)
+          completedAt: requestAssignments.completedAt,
         })
         .from(requestAssignments)
         .where(
@@ -2434,15 +2545,424 @@ export const requestDetail = withErrorHandling(
       .from(requestPhotos)
       .where(eq(requestPhotos.requestId, requestId));
 
+    // Team (jo cancel nahi hue): sirf requester / admin / team ke volunteer ko
+    const canSeeTeam = isRequester || user.role === "admin" || !!myAssignment;
+    const team = canSeeTeam
+      ? await db
+          .select({
+            id: users.id,
+            firstName: users.firstName,
+            lastName: users.lastName,
+          })
+          .from(requestAssignments)
+          .innerJoin(users, eq(users.id, requestAssignments.volunteerId))
+          .where(
+            and(
+              eq(requestAssignments.requestId, requestId),
+              isNull(requestAssignments.cancelledAt),
+            ),
+          )
+          .orderBy(requestAssignments.acceptedAt)
+      : [];
+
     // requesterId volunteer ko mat bhejo
     const { requesterId, ...publicRequest } = request;
 
     return {
       ...publicRequest,
       photos: photos.map((p) => p.photoUrl),
+      team, // accepted volunteers (team job me ek hi submit karta hai sabke liye)
       isRequester,
       myBroadcastStatus, // volunteer ke liye: sent/seen/accepted/declined/expired
       myAssignment, // volunteer ne accept kiya ho to
     };
   },
 );
+
+// ============================================================
+// Work reports + reviews
+// ============================================================
+
+const reportColumns = {
+  id: completionReports.id,
+  requestId: completionReports.requestId,
+  volunteerId: completionReports.volunteerId,
+  note: completionReports.note,
+  status: completionReports.status,
+  rating: completionReports.rating,
+  reviewComment: completionReports.reviewComment,
+  highlights: completionReports.highlights,
+  submittedAt: completionReports.submittedAt,
+  reviewedAt: completionReports.reviewedAt,
+  volunteerFirstName: users.firstName,
+  volunteerLastName: users.lastName,
+  requestTitle: requests.title,
+  requestStatus: requests.status,
+  categoryName: category.name,
+};
+
+type ReportRow = {
+  id: string;
+  requestId: string;
+  volunteerId: string;
+  note: string;
+  status: (typeof completionReports.$inferSelect)["status"];
+  rating: number | null;
+  reviewComment: string | null;
+  highlights: string[];
+  submittedAt: Date;
+  reviewedAt: Date | null;
+  volunteerFirstName: string;
+  volunteerLastName: string;
+  requestTitle: string;
+  requestStatus: (typeof requests.$inferSelect)["status"];
+  categoryName: string;
+};
+
+// Rows ko photos ke saath API shape me badlo (ek query me sab reports ki photos)
+const withPhotos = async (rows: ReportRow[]) => {
+  if (rows.length === 0) return [];
+
+  const photos = await db
+    .select({
+      reportId: completionReportPhotos.reportId,
+      photoUrl: completionReportPhotos.photoUrl,
+    })
+    .from(completionReportPhotos)
+    .where(
+      inArray(
+        completionReportPhotos.reportId,
+        rows.map((r) => r.id),
+      ),
+    );
+
+  const byReport = new Map<string, string[]>();
+  for (const p of photos) {
+    const list = byReport.get(p.reportId) ?? [];
+    list.push(p.photoUrl);
+    byReport.set(p.reportId, list);
+  }
+
+  const members = await db
+    .select({
+      reportId: completionReportMembers.reportId,
+      id: users.id,
+      firstName: users.firstName,
+      lastName: users.lastName,
+    })
+    .from(completionReportMembers)
+    .innerJoin(users, eq(users.id, completionReportMembers.volunteerId))
+    .where(
+      inArray(
+        completionReportMembers.reportId,
+        rows.map((r) => r.id),
+      ),
+    );
+
+  type Member = { id: string; firstName: string; lastName: string };
+  const teamOf = new Map<string, Member[]>();
+  for (const { reportId, ...m } of members) {
+    const list = teamOf.get(reportId) ?? [];
+    list.push(m);
+    teamOf.set(reportId, list);
+  }
+
+  return rows.map((r) => ({
+    id: r.id,
+    requestId: r.requestId,
+    request: {
+      id: r.requestId,
+      title: r.requestTitle,
+      status: r.requestStatus,
+      categoryName: r.categoryName,
+    },
+    // jisne submit kiya
+    volunteer: {
+      id: r.volunteerId,
+      firstName: r.volunteerFirstName,
+      lastName: r.volunteerLastName,
+    },
+    // jinka kaam is report me cover hai (submit karne wala pehle)
+    team: (() => {
+      const list = teamOf.get(r.id) ?? [];
+      const submitter = list.find((m) => m.id === r.volunteerId) ?? {
+        id: r.volunteerId,
+        firstName: r.volunteerFirstName,
+        lastName: r.volunteerLastName,
+      };
+      return [submitter, ...list.filter((m) => m.id !== r.volunteerId)];
+    })(),
+    note: r.note,
+    photos: byReport.get(r.id) ?? [],
+    status: r.status,
+    submittedAt: r.submittedAt,
+    review:
+      r.status === "pending_review"
+        ? null
+        : {
+            satisfied: r.status === "satisfied",
+            rating: r.rating,
+            comment: r.reviewComment,
+            highlights: r.highlights,
+            reviewedAt: r.reviewedAt,
+          },
+  }));
+};
+
+// Report me ye volunteer shamil hai (submit kiya ho ya team me ho)
+const isMemberOf = (volunteerId: string) =>
+  sql`exists (
+    select 1 from ${completionReportMembers}
+    where ${completionReportMembers.reportId} = ${completionReports.id}
+      and ${completionReportMembers.volunteerId} = ${volunteerId}
+  )`;
+
+const reportsQuery = () =>
+  db
+    .select(reportColumns)
+    .from(completionReports)
+    .innerJoin(users, eq(users.id, completionReports.volunteerId))
+    .innerJoin(requests, eq(requests.id, completionReports.requestId))
+    .innerJoin(category, eq(category.id, requests.categoryId));
+
+// ---------- Ek request ke work reports ----------
+// Requester / admin: sab. Volunteer: jis report me wo team member hai.
+export const requestReports = withErrorHandling(
+  "Request work reports",
+  async ({ requestId }: RequestIdParamInput, user: User) => {
+    const [request] = await db
+      .select({ requesterId: requests.requesterId })
+      .from(requests)
+      .where(eq(requests.id, requestId));
+
+    if (!request) throw ApiError.notFound("Request not found");
+
+    const seesAll = request.requesterId === user.id || user.role === "admin";
+
+    const rows = await reportsQuery()
+      .where(
+        and(
+          eq(completionReports.requestId, requestId),
+          ...(seesAll ? [] : [isMemberOf(user.id)]),
+        ),
+      )
+      .orderBy(desc(completionReports.submittedAt));
+
+    // Volunteer jiska is request se koi lena dena nahi: 404 (request ka pata na chale)
+    if (!seesAll && rows.length === 0) {
+      const [broadcast] = await db
+        .select({ id: requestBroadcasts.id })
+        .from(requestBroadcasts)
+        .where(
+          and(
+            eq(requestBroadcasts.requestId, requestId),
+            eq(requestBroadcasts.volunteerId, user.id),
+          ),
+        );
+      if (!broadcast) throw ApiError.notFound("Request not found");
+    }
+
+    return withPhotos(rows);
+  },
+);
+
+// ---------- Requester: jin reports ka review baaki hai (sab requests me) ----------
+export const pendingReviews = withErrorHandling(
+  "Pending reviews",
+  async (user: User) => {
+    const rows = await reportsQuery()
+      .where(
+        and(
+          eq(requests.requesterId, user.id),
+          eq(completionReports.status, "pending_review"),
+        ),
+      )
+      .orderBy(desc(completionReports.submittedAt));
+
+    return withPhotos(rows);
+  },
+);
+
+// ---------- Requester volunteer ke kaam ko review karta hai ----------
+export const reviewReport = withErrorHandling(
+  "Review work report",
+  async (
+    { reportId, satisfied, rating, comment, highlights }: ReviewReportBodyInput,
+    user: User,
+  ) => {
+    const { result, events } = await db.transaction(async (tx) => {
+      // Lock: do baar review na ho
+      const [report] = await tx
+        .select({
+          id: completionReports.id,
+          requestId: completionReports.requestId,
+          volunteerId: completionReports.volunteerId,
+          status: completionReports.status,
+        })
+        .from(completionReports)
+        .where(eq(completionReports.id, reportId))
+        .for("update");
+
+      if (!report) throw ApiError.notFound("Work report not found");
+
+      const [request] = await tx
+        .select({ requesterId: requests.requesterId, title: requests.title })
+        .from(requests)
+        .where(eq(requests.id, report.requestId));
+
+      if (!request) throw ApiError.notFound("Request not found");
+
+      if (request.requesterId !== user.id) {
+        throw ApiError.forbidden("Only the requester can review this work");
+      }
+      if (report.status !== "pending_review") {
+        throw ApiError.conflict("You have already reviewed this work");
+      }
+
+      const now = new Date();
+      const status = satisfied ? "satisfied" : "not_satisfied";
+      // "Kya accha tha" chips sirf satisfied par matlab rakhte hain
+      const keptHighlights = satisfied ? [...new Set(highlights)] : [];
+
+      await tx
+        .update(completionReports)
+        .set({
+          status,
+          rating,
+          reviewComment: comment?.length ? comment : null,
+          highlights: keptHighlights,
+          reviewedAt: now,
+        })
+        .where(eq(completionReports.id, reportId));
+
+      // Team ke har volunteer ko yahi rating milti hai (purane reports: sirf submitter)
+      const memberRows = await tx
+        .select({ volunteerId: completionReportMembers.volunteerId })
+        .from(completionReportMembers)
+        .where(eq(completionReportMembers.reportId, reportId));
+      const memberIds = memberRows.length
+        ? memberRows.map((m) => m.volunteerId)
+        : [report.volunteerId];
+
+      // Har member ki running average rating (profile row na ho to bana do)
+      const profiles = new Map<string, { ratingAvg: number; ratingCount: number }>();
+      for (const volunteerId of memberIds) {
+        const [profile] = await tx
+          .insert(volunteerProfiles)
+          .values({ userId: volunteerId, ratingAvg: rating, ratingCount: 1 })
+          .onConflictDoUpdate({
+            target: volunteerProfiles.userId,
+            set: {
+              ratingAvg: sql`(${volunteerProfiles.ratingAvg} * ${volunteerProfiles.ratingCount} + ${rating}) / (${volunteerProfiles.ratingCount} + 1)`,
+              ratingCount: sql`${volunteerProfiles.ratingCount} + 1`,
+            },
+          })
+          .returning({
+            ratingAvg: volunteerProfiles.ratingAvg,
+            ratingCount: volunteerProfiles.ratingCount,
+          });
+        if (profile) profiles.set(volunteerId, profile);
+      }
+
+      const review = {
+        satisfied,
+        rating,
+        comment: comment?.length ? comment : null,
+        highlights: keptHighlights,
+        reviewedAt: now,
+      };
+
+      return {
+        result: {
+          reportId,
+          requestId: report.requestId,
+          status,
+          review,
+          ratedVolunteers: memberIds.length,
+        },
+        // Har member ko apni nayi average ke saath
+        events: memberIds.map((volunteerId) => ({
+          to: [volunteerId],
+          event: "request:reviewed",
+          data: {
+            reportId,
+            requestId: report.requestId,
+            requestTitle: request.title,
+            status,
+            review,
+            reviewer: { id: user.id, firstName: user.firstName },
+            ratingAvg: profiles.get(volunteerId)?.ratingAvg ?? rating,
+            ratingCount: profiles.get(volunteerId)?.ratingCount ?? 1,
+          },
+        })) as SocketEvent[],
+      };
+    });
+
+    emitEvents(events);
+    return result;
+  },
+);
+
+// ---------- Volunteer dashboard: stats + sab work reports / reviews ----------
+export const myWork = withErrorHandling("Volunteer work", async (user: User) => {
+  const [profile] = await db
+    .select({
+      ratingAvg: volunteerProfiles.ratingAvg,
+      ratingCount: volunteerProfiles.ratingCount,
+    })
+    .from(volunteerProfiles)
+    .where(eq(volunteerProfiles.userId, user.id));
+
+  const counts = await db
+    .select({ status: completionReports.status, total: count() })
+    .from(completionReports)
+    .where(isMemberOf(user.id))
+    .groupBy(completionReports.status);
+
+  const countOf = (s: string) =>
+    counts.find((c) => c.status === s)?.total ?? 0;
+  const satisfiedCount = countOf("satisfied");
+  const notSatisfiedCount = countOf("not_satisfied");
+  const pendingCount = countOf("pending_review");
+  const reviewed = satisfiedCount + notSatisfiedCount;
+
+  const rows = await reportsQuery()
+    .where(isMemberOf(user.id))
+    .orderBy(desc(completionReports.submittedAt))
+    .limit(50);
+
+  // Reviewer (requester) ka first name bhi chahiye: alag join, kyunki users pehle se volunteer ke liye joined hai
+  const requestIds = [...new Set(rows.map((r) => r.requestId))];
+  const requesters =
+    requestIds.length === 0
+      ? []
+      : await db
+          .select({ requestId: requests.id, firstName: users.firstName })
+          .from(requests)
+          .innerJoin(users, eq(users.id, requests.requesterId))
+          .where(inArray(requests.id, requestIds));
+  const requesterName = new Map(
+    requesters.map((r) => [r.requestId, r.firstName]),
+  );
+
+  const reports = (await withPhotos(rows)).map((r) => ({
+    ...r,
+    requesterFirstName: requesterName.get(r.requestId) ?? null,
+  }));
+
+  return {
+    stats: {
+      ratingAvg: profile ? Number(profile.ratingAvg.toFixed(2)) : 0,
+      ratingCount: profile?.ratingCount ?? 0,
+      // kaam tabhi "completed" maana jaata hai jab requester review kar de
+      verifiedCompleted: satisfiedCount,
+      reviewed,
+      pendingReview: pendingCount,
+      notSatisfied: notSatisfiedCount,
+      submitted: reviewed + pendingCount,
+      satisfactionRate:
+        reviewed === 0 ? null : Math.round((satisfiedCount / reviewed) * 100),
+    },
+    reports,
+  };
+});

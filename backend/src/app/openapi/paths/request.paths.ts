@@ -9,6 +9,13 @@ import { registry } from "../registry.js";
 import { requestIdParamSchema } from "../../module/request/dto/requestIdParam.dto.js";
 import { acceptRequestBodySchema } from "../../module/request/dto/acceptRequest.dto.js";
 import { broadcastListQuerySchema } from "../../module/request/dto/broadcastListQuery.dto.js";
+import { completeRequestBodySchema } from "../../module/request/dto/completeRequest.dto.js";
+import { reviewReportFieldsSchema } from "../../module/request/dto/reviewReport.dto.js";
+import {
+  MAX_REPORT_PHOTOS,
+  reportStatusValues,
+  reviewHighlightValues,
+} from "../../comman/utils/constant.js";
 
 // These mirror what the route actually enforces:
 //   upload("image", 2)                  -> max 2 files, image types only
@@ -285,23 +292,181 @@ registry.registerPath({
 });
 
 // ---------- POST /request/{requestId}/complete ----------
+const workReportSchema = z.object({
+  id: uuid,
+  status: z.enum(reportStatusValues),
+  note: z.string(),
+  photos: z.array(z.string()),
+  submittedAt: z.iso.datetime(),
+  volunteer: z.object({ id: uuid, firstName: z.string(), lastName: z.string() }),
+  team: z.array(z.object({ id: uuid, firstName: z.string(), lastName: z.string() })),
+});
+
 registry.registerPath({
   method: "post",
   path: "/request/{requestId}/complete",
   tags: ["Request"],
-  summary: "Mark own assignment as complete (volunteer)",
+  summary: "Submit the work report for the whole team (volunteer)",
   description:
-    "Request must be `accepted` or `in_progress`. The request becomes `completed` once " +
-    "no active volunteers remain; otherwise it stays/moves to `in_progress`.",
+    `multipart/form-data: \`note\` (10–1000 chars) and 1 to ${MAX_REPORT_PHOTOS} proof images in \`files\`. ` +
+    "Request must be `accepted` or `in_progress`. ONE volunteer submits for the whole team: every active " +
+    "volunteer's assignment completes, the request becomes `completed`, and everyone is free for new requests. " +
+    "The report starts as `pending_review`; the requester gets `request:completed` (`reviewNeeded: true`), " +
+    "teammates get `request:team_submitted`. 409 if a teammate already submitted.",
   security: bearer,
-  request: { params: requestIdParamSchema },
+  request: {
+    params: requestIdParamSchema,
+    body: {
+      content: {
+        "multipart/form-data": {
+          schema: completeRequestBodySchema.omit({ requestId: true }).extend({
+            files: z
+              .array(
+                z.string().openapi({
+                  type: "string",
+                  format: "binary",
+                  description: `Allowed file types: ${allowedMimeTypes.image.join(", ")}. Max ${MAX_FILE_SIZE_MB} MB each.`,
+                }),
+              )
+              .min(1)
+              .max(MAX_REPORT_PHOTOS),
+          }),
+        },
+      },
+    },
+  },
   responses: jsonResponse(
-    "Request completed successfully",
+    "Work submitted for review",
     z.object({
       requestId: uuid,
       requestCompleted: z.boolean(),
       remainingVolunteers: z.number().int(),
       expiredVolunteerIds: z.array(uuid),
+      report: workReportSchema,
+    }),
+  ),
+});
+
+const reviewSchema = z
+  .object({
+    satisfied: z.boolean(),
+    rating: z.number().int().min(1).max(5),
+    comment: z.string().nullable(),
+    highlights: z.array(z.enum(reviewHighlightValues)),
+    reviewedAt: z.iso.datetime(),
+  })
+  .nullable();
+
+const reportDetailSchema = z.object({
+  id: uuid,
+  requestId: uuid,
+  request: z.object({
+    id: uuid,
+    title: z.string(),
+    status: z.string(),
+    categoryName: z.string(),
+  }),
+  volunteer: z
+    .object({ id: uuid, firstName: z.string(), lastName: z.string() })
+    .openapi({ description: "Who submitted the report" }),
+  team: z
+    .array(z.object({ id: uuid, firstName: z.string(), lastName: z.string() }))
+    .openapi({ description: "Every volunteer the report covers (submitter first)" }),
+  note: z.string(),
+  photos: z.array(z.string()),
+  status: z.enum(reportStatusValues),
+  submittedAt: z.iso.datetime(),
+  review: reviewSchema,
+});
+
+// ---------- GET /request/{requestId}/reports ----------
+registry.registerPath({
+  method: "get",
+  path: "/request/{requestId}/reports",
+  tags: ["Request"],
+  summary: "Work reports of a request",
+  description:
+    "Requester / admin get every volunteer's report; a volunteer gets only their own.",
+  security: bearer,
+  request: { params: requestIdParamSchema },
+  responses: jsonResponse(
+    "Work reports fetched successfully",
+    z.array(reportDetailSchema),
+  ),
+});
+
+// ---------- GET /request/pending-reviews ----------
+registry.registerPath({
+  method: "get",
+  path: "/request/pending-reviews",
+  tags: ["Request"],
+  summary: "Work reports waiting for my review (requester)",
+  security: bearer,
+  responses: jsonResponse(
+    "Pending reviews fetched successfully",
+    z.array(reportDetailSchema),
+  ),
+});
+
+// ---------- POST /request/reports/{reportId}/review ----------
+registry.registerPath({
+  method: "post",
+  path: "/request/reports/{reportId}/review",
+  tags: ["Request"],
+  summary: "Review a volunteer's work (requester)",
+  description:
+    "Once per report (one report per team). `comment` (10+ chars) is required when `satisfied` is false. " +
+    "`highlights` are kept only when satisfied. The rating counts for EVERY volunteer on the team: " +
+    "each one's average updates and each gets `request:reviewed`.",
+  security: bearer,
+  request: {
+    params: z.object({ reportId: uuid }),
+    body: {
+      content: {
+        "application/json": {
+          schema: reviewReportFieldsSchema.omit({ reportId: true }),
+        },
+      },
+    },
+  },
+  responses: jsonResponse(
+    "Thanks for reviewing the volunteer",
+    z.object({
+      reportId: uuid,
+      requestId: uuid,
+      status: z.enum(reportStatusValues),
+      review: reviewSchema,
+      ratedVolunteers: z.number().int(),
+    }),
+  ),
+});
+
+// ---------- GET /request/my-work ----------
+registry.registerPath({
+  method: "get",
+  path: "/request/my-work",
+  tags: ["Request"],
+  summary: "Volunteer dashboard: rating, verified jobs and reviews",
+  description:
+    "Work counts as completed (`verifiedCompleted`) only after the requester marks it satisfied. " +
+    "`reports` is the 50 most recent, newest first.",
+  security: bearer,
+  responses: jsonResponse(
+    "Work history fetched successfully",
+    z.object({
+      stats: z.object({
+        ratingAvg: z.number(),
+        ratingCount: z.number().int(),
+        verifiedCompleted: z.number().int(),
+        reviewed: z.number().int(),
+        pendingReview: z.number().int(),
+        notSatisfied: z.number().int(),
+        submitted: z.number().int(),
+        satisfactionRate: z.number().int().nullable(),
+      }),
+      reports: z.array(
+        reportDetailSchema.extend({ requesterFirstName: z.string().nullable() }),
+      ),
     }),
   ),
 });

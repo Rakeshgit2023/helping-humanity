@@ -1,8 +1,8 @@
 import { Router } from "express";
 import {
-  requireFiles,
   upload,
   normalizeMultipart,
+  normalizeMultipartWith,
 } from "../../comman/middleware/upload.middleware.js";
 import * as controller from "./controller.js";
 import { catchAsyncErrors } from "../../comman/middleware/catchAsyncError.js";
@@ -15,6 +15,9 @@ import createRequestDto from "./dto/createRequest.dto.js";
 import requestIdParamDto from "./dto/requestIdParam.dto.js";
 import acceptRequestDto from "./dto/acceptRequest.dto.js";
 import broadcastListQueryDto from "./dto/broadcastListQuery.dto.js";
+import completeRequestDto from "./dto/completeRequest.dto.js";
+import reviewReportDto from "./dto/reviewReport.dto.js";
+import { MAX_REPORT_PHOTOS } from "../../comman/utils/constant.js";
 
 const router: Router = Router();
 
@@ -73,12 +76,39 @@ router.post(
   catchAsyncErrors(controller.declineRequest),
 );
 
+// Work report: multipart/form-data — `note` + 1..MAX_REPORT_PHOTOS images in `files`
 router.post(
   "/:requestId/complete",
   isAuthenticated,
   authorize("volunteer"),
-  validate(requestIdParamDto, "params"),
+  upload("image", MAX_REPORT_PHOTOS, true).any(),
+  normalizeMultipartWith(MAX_REPORT_PHOTOS),
+  (req, _res, next) => {
+    req.body = { ...req.body, requestId: req.params.requestId };
+    next();
+  },
+  validate(completeRequestDto, "body", true),
   catchAsyncErrors(controller.completeRequest),
+);
+
+router.get(
+  "/:requestId/reports",
+  isAuthenticated,
+  authorize("user", "volunteer", "admin"),
+  validate(requestIdParamDto, "params"),
+  catchAsyncErrors(controller.requestReports),
+);
+
+router.post(
+  "/reports/:reportId/review",
+  isAuthenticated,
+  authorize("user", "volunteer"),
+  (req, _res, next) => {
+    req.body = { ...req.body, reportId: req.params.reportId };
+    next();
+  },
+  validate(reviewReportDto, "body"),
+  catchAsyncErrors(controller.reviewReport),
 );
 
 router.post(
@@ -95,6 +125,22 @@ router.get(
   authorize("volunteer"),
   validate(broadcastListQueryDto, "query"),
   catchAsyncErrors(controller.myBroadcasts),
+);
+
+// Requester: reports waiting for their review (across all their requests)
+router.get(
+  "/pending-reviews",
+  isAuthenticated,
+  authorize("user", "volunteer", "admin"),
+  catchAsyncErrors(controller.pendingReviews),
+);
+
+// Volunteer dashboard: rating, verified jobs, every review
+router.get(
+  "/my-work",
+  isAuthenticated,
+  authorize("volunteer"),
+  catchAsyncErrors(controller.myWork),
 );
 
 router.get(

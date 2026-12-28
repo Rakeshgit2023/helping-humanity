@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Users, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { Image, ScrollView, Text, View } from 'react-native';
+import { Image, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { ActionButton } from '@/components/ui/ActionButton';
 import { Banner } from '@/components/ui/Banner';
@@ -10,6 +10,10 @@ import { Screen } from '@/components/ui/Screen';
 import { Header } from '@/components/layout/Header';
 import { ROUTES } from '@/constants/routes';
 import { ChatEntryCard } from '@/features/chat/components/ChatEntryCard';
+import { chatWithTitle } from '@/features/chat/utils/chatRows';
+import { WorkReportCard } from '@/features/review/components/WorkReportCard';
+import { usePendingReviews, useRequestReports } from '@/features/review/hooks/useReviews';
+import type { WorkReport } from '@/features/review/types/review.types';
 import { brand } from '@/theme';
 
 import { CancelReasonSheet } from '../components/CancelReasonSheet';
@@ -34,8 +38,40 @@ export function UserActivityScreen() {
     useRequestStore();
   /** Request the reason sheet is open for. An id, so it can never carry over to another request. */
   const [cancelFor, setCancelFor] = useState<string | null>(null);
+  const [pulling, setPulling] = useState(false);
+
+  // Volunteers' proof of work. Reports only exist once someone has completed.
+  const reportsOn = request?.status === 'in_progress' || request?.status === 'completed';
+  const reports = useRequestReports(request?.id, reportsOn);
+  // Reviews still owed on any request (also older ones, and after an app restart).
+  const pending = usePendingReviews();
+  const otherPending = (pending.data ?? []).filter((r) => r.requestId !== request?.id);
+
+  const onPull = async () => {
+    setPulling(true);
+    await Promise.all([pending.refetch(), reportsOn ? reports.refetch() : null]);
+    setPulling(false);
+  };
+  const refresh = (
+    <RefreshControl refreshing={pulling} onRefresh={onPull} tintColor={brand.teal} colors={[brand.teal]} />
+  );
 
   if (!request) {
+    if (otherPending.length > 0) {
+      return (
+        <Screen padded={false} backgroundClassName="bg-paper">
+          <ScrollView
+            contentContainerClassName="gap-3 px-5 pb-8"
+            refreshControl={refresh}
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
+          >
+            <Header title="Activity" />
+            <ReviewsSection title={reviewsTitle(otherPending)} reports={otherPending} showRequest />
+          </ScrollView>
+        </Screen>
+      );
+    }
     return (
       <Screen backgroundClassName="bg-paper">
         <Header title="Activity" />
@@ -46,6 +82,9 @@ export function UserActivityScreen() {
       </Screen>
     );
   }
+
+  const myReports = reports.data ?? [];
+  const reviewsOwed = myReports.filter((r) => r.status === 'pending_review').length;
 
   const cat = getCategory(request.categoryId);
   const searching = request.status === 'broadcasted';
@@ -66,15 +105,27 @@ export function UserActivityScreen() {
   const cancelOpen = canCancel && cancelFor === request.id;
 
   // Chat opens once someone has accepted; after the request ends it stays readable.
+  // The status decides, not just `accepted`: that list only fills from live socket events,
+  // so after a reconnect / app restart it can be empty while a volunteer is already helping.
   const helpers = request.accepted;
+  const volunteerAssigned =
+    request.status === 'accepted' ||
+    request.status === 'in_progress' ||
+    request.status === 'completed';
+  const showChat = helpers.length > 0 || volunteerAssigned;
   const chatTitle =
-    helpers.length === 1
-      ? `Chat with ${helpers[0].name.split(' ')[0]}`
-      : `Chat with your ${helpers.length} volunteers`;
+    helpers.length > 0 ? chatWithTitle(helpers.map((h) => h.name.split(' ')[0]), '') : undefined;
 
   return (
     <Screen padded={false} backgroundClassName="bg-paper">
-      <ScrollView contentContainerClassName="gap-3 px-5 pb-8">
+      {/* The review form has a comment box: keep it above the keyboard, and let the first tap on
+          "Submit review" submit instead of only closing the keyboard. */}
+      <ScrollView
+        contentContainerClassName="gap-3 px-5 pb-8"
+        refreshControl={refresh}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
         <Header title="Activity" />
         {!!actionError && <Banner tone="error" text={actionError} onDismiss={clearActionError} />}
 
@@ -109,9 +160,11 @@ export function UserActivityScreen() {
           {request.bloodGroup && (
             <Text className="mt-1 text-xs font-bold text-clay">Blood group: {request.bloodGroup}</Text>
           )}
-          {STATUS_LINE[request.status] && (
+          {(reviewsOwed > 0 || STATUS_LINE[request.status]) && (
             <Text className="mt-2 text-sm font-semibold" style={{ color: over ? brand.leaf : brand.ink }}>
-              {STATUS_LINE[request.status]}
+              {reviewsOwed > 0
+                ? `Work done! Check the proof below and rate your volunteer${reviewsOwed > 1 ? 's' : ''}.`
+                : STATUS_LINE[request.status]}
             </Text>
           )}
 
@@ -142,10 +195,18 @@ export function UserActivityScreen() {
           )}
         </View>
 
-        {helpers.length > 0 && (
+        {myReports.length > 0 && (
+          <ReviewsSection
+            title={reviewsOwed > 0 ? 'Review the work' : 'Work done'}
+            reports={myReports}
+          />
+        )}
+
+        {showChat && (
           <ChatEntryCard
             requestId={request.id}
             title={chatTitle}
+            fallbackTitle="Chat with your volunteer"
             hint="Share a landmark or anything that helps them reach you"
             accent={brand.teal}
             readOnly={over}
@@ -159,6 +220,14 @@ export function UserActivityScreen() {
             variant="dangerSoft"
             disabled={busy}
             onPress={openCancel}
+          />
+        )}
+
+        {otherPending.length > 0 && (
+          <ReviewsSection
+            title={reviewsTitle(otherPending, 'Earlier requests to review')}
+            reports={otherPending}
+            showRequest
           />
         )}
       </ScrollView>
@@ -180,5 +249,29 @@ export function UserActivityScreen() {
         onConfirm={(reason) => cancel(reason)}
       />
     </Screen>
+  );
+}
+
+/** Section heading that stops asking once everything in it is reviewed. */
+function reviewsTitle(reports: WorkReport[], owedTitle = 'Waiting for your review') {
+  return reports.some((r) => r.status === 'pending_review') ? owedTitle : 'Thanks for your review';
+}
+
+function ReviewsSection({
+  title,
+  reports,
+  showRequest,
+}: {
+  title: string;
+  reports: WorkReport[];
+  showRequest?: boolean;
+}) {
+  return (
+    <View className="mt-1 gap-3">
+      <Text className="text-base font-extrabold text-ink">{title}</Text>
+      {reports.map((r) => (
+        <WorkReportCard key={r.id} report={r} showRequest={showRequest} />
+      ))}
+    </View>
   );
 }

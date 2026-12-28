@@ -71,3 +71,22 @@ export function buildChatRows(messages: ChatMessage[], myId: string | null): Cha
 
 export const senderName = (m: ChatMessage) =>
   [m.senderFirstName, m.senderLastName].filter(Boolean).join(' ').trim() || 'Someone';
+
+/** First names of everyone else who has written in this chat, in order of first message. */
+export function otherSenderNames(messages: ChatMessage[], myId: string | null | undefined): string[] {
+  const seen = new Map<string, string>();
+  for (const m of messages) {
+    if (!m.senderId || m.senderId === myId || seen.has(m.senderId)) continue;
+    const first = m.senderFirstName?.trim();
+    if (first) seen.set(m.senderId, first);
+  }
+  return [...seen.values()];
+}
+
+/** "Chat with Anita" / "Chat with Anita & Ravi" / "Chat with your 3 volunteers". */
+export function chatWithTitle(names: string[], fallback: string): string {
+  if (names.length === 1) return `Chat with ${names[0]}`;
+  if (names.length === 2) return `Chat with ${names[0]} & ${names[1]}`;
+  if (names.length > 2) return `Chat with your ${names.length} volunteers`;
+  return fallback;
+}

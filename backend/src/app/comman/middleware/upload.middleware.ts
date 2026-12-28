@@ -57,28 +57,30 @@ export const upload = (
   });
 };
 
-export const normalizeMultipart = (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => {
-  const all = (req.files as Express.Multer.File[] | undefined) ?? [];
+// JSON parts body me daalo, sirf "files" field wali images req.files me rakho (max `maxPhotos`)
+export const normalizeMultipartWith =
+  (maxPhotos: number) => (req: Request, res: Response, next: NextFunction) => {
+    const all = (req.files as Express.Multer.File[] | undefined) ?? [];
 
-  for (const f of all) {
-    if (f.fieldname !== "files" && f.mimetype === "application/json") {
-      req.body[f.fieldname] = f.buffer.toString("utf8");
+    for (const f of all) {
+      if (f.fieldname !== "files" && f.mimetype === "application/json") {
+        req.body[f.fieldname] = f.buffer.toString("utf8");
+      }
     }
-  }
 
-  const photos = all.filter((f) => f.fieldname === "files");
+    const photos = all.filter((f) => f.fieldname === "files");
 
-  if (photos.length > 2) {
-    return res.status(400).json({ message: "You can upload at most 2 images" });
-  }
+    if (photos.length > maxPhotos) {
+      return res
+        .status(400)
+        .json({ message: `You can upload at most ${maxPhotos} images` });
+    }
 
-  req.files = photos;
-  next();
-};
+    req.files = photos;
+    next();
+  };
+
+export const normalizeMultipart = normalizeMultipartWith(2);
 
 export const requireFiles = (
   req: Request,

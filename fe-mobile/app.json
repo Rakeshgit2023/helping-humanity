@@ -31,7 +31,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Helping Humanity needs access to your photos so you can attach a picture to your request."
+          "photosPermission": "Helping Humanity needs access to your photos so you can attach a picture to your request.",
+          "cameraPermission": "Helping Humanity uses your camera so volunteers can photograph completed work as proof."
         }
       ],
       [

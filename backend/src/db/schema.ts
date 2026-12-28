@@ -18,6 +18,7 @@ import {
   broadcastStatusValues,
   genderValues,
   priorityValues,
+  reportStatusValues,
   requestStatusValues,
   roleValues,
 } from "../app/comman/utils/constant.js";
@@ -37,6 +38,8 @@ export const broadcastStatusEnum = pgEnum(
   "broadcast_status",
   broadcastStatusValues,
 );
+
+export const reportStatusEnum = pgEnum("report_status", reportStatusValues);
 
 export const users = pgTable(
   "users",
@@ -334,5 +337,78 @@ export const chatMessages = pgTable(
   },
   (t) => [
     index("chat_messages_request_created_idx").on(t.requestId, t.createdAt),
+  ],
+);
+
+// ============================================================
+// COMPLETION REPORTS + REVIEWS
+// ============================================================
+
+// Team ka ek volunteer "Mark as complete" par proof (photos + note) bhejta hai — poori team ke liye.
+// Requester isko ek baar review karta hai (satisfied / rating / comment) — tabhi sabka kaam verified.
+// volunteerId = jisne submit kiya; team ke sab log completion_report_members me.
+export const completionReports = pgTable(
+  "completion_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    volunteerId: uuid("volunteer_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    note: text("note").notNull(),
+    status: reportStatusEnum("status").notNull().default("pending_review"),
+
+    // review (requester bharta hai)
+    rating: integer("rating"), // 1–5
+    reviewComment: text("review_comment"),
+    highlights: text("highlights").array().notNull().default(sql`'{}'::text[]`),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+
+    submittedAt: timestamp("submitted_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).$onUpdate(
+      () => new Date(),
+    ),
+  },
+  (t) => [
+    uniqueIndex("completion_reports_request_volunteer_uidx").on(
+      t.requestId,
+      t.volunteerId,
+    ),
+    index("completion_reports_volunteer_idx").on(t.volunteerId, t.submittedAt),
+    index("completion_reports_status_idx").on(t.status),
+  ],
+);
+
+export const completionReportPhotos = pgTable(
+  "completion_report_photos",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reportId: uuid("report_id")
+      .notNull()
+      .references(() => completionReports.id, { onDelete: "cascade" }),
+    photoUrl: text("photo_url").notNull(),
+  },
+  (t) => [index("completion_report_photos_report_idx").on(t.reportId)],
+);
+
+// Report kis-kis volunteer ka kaam cover karta hai (submit karne wala bhi isme hai).
+// Review ki rating har member ko milti hai, aur sabke dashboard me dikhta hai.
+export const completionReportMembers = pgTable(
+  "completion_report_members",
+  {
+    reportId: uuid("report_id")
+      .notNull()
+      .references(() => completionReports.id, { onDelete: "cascade" }),
+    volunteerId: uuid("volunteer_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.reportId, t.volunteerId] }),
+    index("completion_report_members_volunteer_idx").on(t.volunteerId),
   ],
 );

@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 
 import { getCurrentCoords } from '@/features/location/services/getCurrentCoords';
+import type { WorkReportDraft } from '@/features/review/types/review.types';
 
 import { requestService } from '../services/request.service';
 
@@ -20,7 +21,10 @@ export function useVolunteerActions() {
 
   const decline = useMutation({ mutationFn: (id: string) => requestService.decline(id) });
   const start = useMutation({ mutationFn: requestService.start });
-  const complete = useMutation({ mutationFn: requestService.complete });
+  const complete = useMutation({
+    mutationFn: ({ id, report }: { id: string; report: WorkReportDraft }) =>
+      requestService.complete(id, report),
+  });
 
   return { accept, decline, start, complete };
 }

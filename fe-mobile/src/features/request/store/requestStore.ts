@@ -205,12 +205,16 @@ export const useRequestStore = create<RequestState>((set, get) => ({
       accepted: setVolunteerState(r.accepted, e.volunteerId, 'started'),
     })),
 
+  // One volunteer submits for the whole team: everyone on the report is done.
   onCompleted: (e) =>
-    updateIfCurrent(e.requestId, (r) => ({
-      ...r,
-      status: e.status,
-      accepted: setVolunteerState(r.accepted, e.volunteerId, 'done'),
-    })),
+    updateIfCurrent(e.requestId, (r) => {
+      const doneIds = e.report?.team?.map((m) => m.id) ?? [e.volunteerId];
+      return {
+        ...r,
+        status: e.status,
+        accepted: doneIds.reduce((list, id) => setVolunteerState(list, id, 'done'), r.accepted),
+      };
+    }),
 }));
 
 /** "Request is accepted, volunteers cannot be searched now" → 'accepted'. */

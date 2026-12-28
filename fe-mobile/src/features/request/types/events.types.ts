@@ -63,6 +63,16 @@ export interface CompletedEvent {
   requestCompleted: boolean;
   status: RequestStatus;
   volunteerId: string;
+  /** The volunteer sent a work report: the requester should review it. */
+  reviewNeeded?: boolean;
+  report?: {
+    id: string;
+    note: string;
+    photos: string[];
+    volunteer: { id: string; firstName: string; lastName: string | null };
+    /** Everyone the report covers (submitter first). */
+    team: { id: string; firstName: string; lastName: string | null }[];
+  };
 }
 
 // ── REST: GET /request/my-broadcasts, GET /request/{id} ─────────────────────
@@ -107,9 +117,16 @@ export interface RequestDetail {
   expiresAt: string | null;
   createdAt: string;
   photos: string[];
+  /** Volunteers on the job (not dropped out). Only for the requester and the team itself. */
+  team?: { id: string; firstName: string; lastName: string | null }[];
   isRequester: boolean;
   /** Volunteer only: their broadcast status for this request. */
   myBroadcastStatus: BroadcastStatus | null;
   /** Volunteer only: set once they accepted (and not cancelled). */
-  myAssignment: { acceptedAt: string; inProgressAt: string | null } | null;
+  myAssignment: {
+    acceptedAt: string;
+    inProgressAt: string | null;
+    /** Set once they sent their work report — their part is done even if others are still working. */
+    completedAt: string | null;
+  } | null;
 }

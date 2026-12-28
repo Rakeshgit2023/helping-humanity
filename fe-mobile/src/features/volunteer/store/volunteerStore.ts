@@ -4,7 +4,16 @@ import { create } from 'zustand';
 import { getCurrentCoords } from '@/features/location/services/getCurrentCoords';
 import type { CancelReason } from '@/features/request/constants/cancelReasons';
 import { requestService } from '@/features/request/services/request.service';
+import { reviewService } from '@/features/review/services/review.service';
 import type { RequestSummary } from '@/features/request/types/events.types';
+import type {
+  Review,
+  ReportStatus,
+  ReviewedEvent,
+  TeamSubmittedEvent,
+  WorkReportDraft,
+} from '@/features/review/types/review.types';
+import { useAuthStore } from '@/store/authStore';
 import { toAppError } from '@/utils/errorHandler';
 
 import { requesterName } from '../utils/summary';
@@ -12,11 +21,28 @@ import { requesterName } from '../utils/summary';
 export type JobStatus = 'accepted' | 'in_progress' | 'completed';
 type Action = 'accept' | 'decline' | 'start' | 'complete' | 'dropOut';
 
+/** What the volunteer sent when completing, and the requester's verdict once it arrives. */
+export interface JobReport {
+  id: string;
+  status: ReportStatus;
+  note: string;
+  /** Remote URLs once uploaded. */
+  photos: string[];
+  submittedAt: string;
+  review: Review | null;
+  /** Who submitted it — on a team job it may be a teammate. */
+  volunteer?: { id: string; firstName: string; lastName: string | null };
+  /** Everyone it covers; the review counts for each of them. */
+  team?: { id: string; firstName: string; lastName: string | null }[];
+}
+
 export interface VolunteerJob {
   request: RequestSummary;
   status: JobStatus;
   /** Accepted, but other slots are still open — the server won't allow Start yet. */
   waitingForOthers: boolean;
+  /** Set after "Mark as complete": the proof sent for review. */
+  report?: JobReport | null;
 }
 
 /** The volunteer's open job ended without them (requester cancelled, expired, removed). */
@@ -52,6 +78,8 @@ interface VolunteerState {
   liveQueue: string[];
   /** Shown as a pop-up when the open job was cancelled / expired under the volunteer. */
   endedJob: EndedJob | null;
+  /** A requester just reviewed this volunteer's work — celebrated in a pop-up. */
+  newReview: ReviewedEvent | null;
   /** A GET /request/my-broadcasts call is in flight. */
   syncing: boolean;
   lastSyncedAt: number | null;
@@ -70,11 +98,13 @@ interface VolunteerState {
   accept: (requestId: string) => Promise<boolean>;
   decline: (requestId: string) => Promise<void>;
   start: () => Promise<void>;
-  complete: () => Promise<void>;
+  /** Sends the work report (note + proof photos). True on success. */
+  complete: (report: WorkReportDraft) => Promise<boolean>;
   dropOut: (reason?: CancelReason) => Promise<boolean>;
   clearJob: () => void;
   clearMessages: () => void;
   dismissEndedJob: () => void;
+  dismissNewReview: () => void;
   reset: () => void;
 
   // Realtime events (see useRequestEvents)
@@ -85,6 +115,9 @@ interface VolunteerState {
   onClosed: (requestId: string) => void;
   onCancelled: (requestId: string) => void;
   onConfirmed: (requestId: string) => void;
+  onReviewed: (e: ReviewedEvent) => void;
+  /** A teammate sent the work report for the whole team: this job is done too. */
+  onTeamSubmitted: (e: TeamSubmittedEvent) => void;
 }
 
 const initial = {
@@ -98,6 +131,7 @@ const initial = {
   popupLive: false,
   liveQueue: [] as string[],
   endedJob: null as EndedJob | null,
+  newReview: null as ReviewedEvent | null,
   syncing: false,
   lastSyncedAt: null as number | null,
   feedUnavailable: false,
@@ -244,6 +278,9 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
         if (!mine || get().job) return;
         const detail = await requestService.getDetail(mine.requestId);
         if (!detail.myAssignment || get().job) return; // dropped out / not assigned any more
+        // Already sent the work report (others may still be working): nothing to do here,
+        // and treating it as open would stop new requests from reaching this volunteer.
+        if (detail.myAssignment.completedAt) return;
         set({
           job: {
             request: requestService.broadcastToSummary(mine, detail.photos),
@@ -272,7 +309,7 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
             current,
             d.status === 'expired' ? 'expired' : d.status === 'cancelled' ? 'cancelled' : 'removed',
           );
-        } else if (d.status === 'completed') {
+        } else if (d.status === 'completed' || d.myAssignment.completedAt) {
           set({ job: { ...current, status: 'completed' } });
         } else {
           set({
@@ -350,14 +387,48 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
       });
     },
 
-    complete: async () => {
+    complete: async (draft) => {
       const { job } = get();
-      if (!job) return;
-      await run('complete', job.request.id, async () => {
-        await requestService.complete(job.request.id);
+      if (!job) return false;
+      const id = job.request.id;
+      const markDone = (report: JobReport | null) => {
         const current = get().job;
-        if (current?.request.id === job.request.id) set({ job: { ...current, status: 'completed' } });
-      });
+        if (current?.request.id === id) {
+          set({ job: { ...current, status: 'completed', report: report ?? current.report ?? null } });
+        }
+      };
+
+      set({ busy: { action: 'complete', requestId: id }, error: null });
+      try {
+        const { report } = await requestService.complete(id, draft);
+        markDone({ ...report, review: null });
+        set({ busy: null });
+        return true;
+      } catch (error) {
+        // Slow network: the upload can time out here after the server already saved it.
+        // Ask the server before telling the volunteer it failed (a retry would be refused).
+        // Also covers a teammate submitting for the team a moment before us.
+        try {
+          const d = await requestService.getDetail(id);
+          if (d.myAssignment?.completedAt) {
+            const [saved] = await reviewService.reportsFor(id).catch(() => []);
+            markDone(saved ? { ...saved } : null);
+            const me = useAuthStore.getState().user?.id;
+            const byTeammate = saved && saved.volunteer.id !== me ? saved.volunteer.firstName : null;
+            set({
+              busy: null,
+              notice: byTeammate
+                ? `${byTeammate} already submitted the work for your team — no need to send it again.`
+                : null,
+            });
+            return true;
+          }
+        } catch {
+          // Can't reach the server either: report the original error.
+        }
+        set({ busy: null, error: toAppError(error).message });
+        return false;
+      }
     },
 
     dropOut: async (reason) => {
@@ -371,6 +442,7 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
 
     clearJob: () => set({ job: null, error: null }),
     clearMessages: () => set({ error: null, notice: null }),
+    dismissNewReview: () => set({ newReview: null }),
     dismissEndedJob: () => {
       set({ endedJob: null });
       showNextPopup(); // a request that arrived meanwhile can pop now
@@ -409,6 +481,25 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
     onConfirmed: (requestId) => {
       const { job } = get();
       if (job?.request.id === requestId) set({ job: { ...job, waitingForOthers: false } });
+    },
+
+    onReviewed: (e) => {
+      const { job } = get();
+      // The finished job may still be on Activity: show the verdict there too.
+      if (job?.request.id === e.requestId && job.report) {
+        set({ job: { ...job, report: { ...job.report, status: e.status, review: e.review } } });
+      }
+      set({ newReview: e });
+    },
+
+    onTeamSubmitted: (e) => {
+      const { job } = get();
+      if (job?.request.id !== e.requestId) return;
+      set({
+        job: { ...job, status: 'completed', report: { ...e.report, review: null } },
+        // If they were halfway through their own report, the Complete screen closes on its own.
+        notice: `${e.submittedBy.firstName} submitted the work for your team. You’ll all be verified once ${requesterName(job.request, 'the requester')} confirms it.`,
+      });
     },
   };
 });

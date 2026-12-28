@@ -22,6 +22,11 @@ export const ENDPOINTS = {
     decline: (id: string) => `/request/${id}/decline`,
     complete: (id: string) => `/request/${id}/complete`,
     cancel: (id: string) => `/request/${id}/cancel`,
+    /** Work reports (proof + review) of one request. */
+    reports: (id: string) => `/request/${id}/reports`,
+    review: (reportId: string) => `/request/reports/${reportId}/review`,
+    pendingReviews: '/request/pending-reviews',
+    myWork: '/request/my-work',
   },
   chat: {
     history: (requestId: string) => `/request/${requestId}/chat/history`,

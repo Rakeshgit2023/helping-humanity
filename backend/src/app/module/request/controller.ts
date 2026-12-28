@@ -4,6 +4,8 @@ import ApiResponse from "../../comman/utils/api.response.js";
 import type { RequestIdParamInput } from "./dto/requestIdParam.dto.js";
 import type { AcceptRequestBodyInput } from "./dto/acceptRequest.dto.js";
 import type { BroadcastListQueryInput } from "./dto/broadcastListQuery.dto.js";
+import type { CompleteRequestBodyInput } from "./dto/completeRequest.dto.js";
+import type { ReviewReportBodyInput } from "./dto/reviewReport.dto.js";
 
 export const createRequest = async (req: Request, res: Response) => {
   const files = req.files as Express.Multer.File[];
@@ -51,9 +53,32 @@ export const declineRequest = async (req: Request, res: Response) => {
 };
 
 export const completeRequest = async (req: Request, res: Response) => {
+  const body = req.body as CompleteRequestBodyInput;
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  const result = await requestService.completeRequest(body, req.user, files);
+  return ApiResponse.ok(res, "Work submitted for review", result);
+};
+
+export const requestReports = async (req: Request, res: Response) => {
   const params = req.validatedParams as RequestIdParamInput;
-  const result = await requestService.completeRequest(params, req.user);
-  return ApiResponse.ok(res, "Request completed successfully", result);
+  const result = await requestService.requestReports(params, req.user);
+  return ApiResponse.ok(res, "Work reports fetched successfully", result);
+};
+
+export const pendingReviews = async (req: Request, res: Response) => {
+  const result = await requestService.pendingReviews(req.user);
+  return ApiResponse.ok(res, "Pending reviews fetched successfully", result);
+};
+
+export const reviewReport = async (req: Request, res: Response) => {
+  const body = req.body as ReviewReportBodyInput;
+  const result = await requestService.reviewReport(body, req.user);
+  return ApiResponse.ok(res, "Thanks for reviewing the volunteer", result);
+};
+
+export const myWork = async (req: Request, res: Response) => {
+  const result = await requestService.myWork(req.user);
+  return ApiResponse.ok(res, "Work history fetched successfully", result);
 };
 
 export const cancelRequest = async (req: Request, res: Response) => {

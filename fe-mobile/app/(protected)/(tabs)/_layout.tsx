@@ -3,12 +3,18 @@ import { Heart, Home, MessageCircle, User } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { selectTotalUnread, useChatStore } from '@/features/chat/store/chatStore';
+import { usePendingReviews } from '@/features/review/hooks/useReviews';
+import { useAuthStore } from '@/store/authStore';
 import { brand } from '@/theme';
 
 /** The four bottom tabs. Full-screen flows (raise form, live search) sit above this in a Stack. */
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
-  const unread = useChatStore(selectTotalUnread);
+  const chatUnread = useChatStore(selectTotalUnread);
+  // Requesters: reviews they still owe also need their attention on Activity.
+  const isUser = useAuthStore((s) => s.user?.role === 'user');
+  const reviewsOwed = usePendingReviews(isUser).owed.length;
+  const unread = chatUnread + (isUser ? reviewsOwed : 0);
 
   return (
     <Tabs

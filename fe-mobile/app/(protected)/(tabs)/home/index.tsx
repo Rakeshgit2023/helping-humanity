@@ -14,10 +14,12 @@ import { StatTile } from '@/features/home/components/StatTile';
 import { VolunteerStrip } from '@/features/home/components/VolunteerStrip';
 import { useHome } from '@/features/home/hooks/useHome';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { ROUTES, requestFormRoute } from '@/constants/routes';
+import { ROUTES, requestFormRoute, reviewWorkRoute } from '@/constants/routes';
 import { ActiveRequestCard } from '@/features/request/components/ActiveRequestCard';
 import { NewRequestSheet } from '@/features/request/components/NewRequestSheet';
 import { useRequestStore } from '@/features/request/store/requestStore';
+import { PendingReviewBanner } from '@/features/review/components/PendingReviewBanner';
+import { usePendingReviews } from '@/features/review/hooks/useReviews';
 import { VolunteerHomeScreen } from '@/features/volunteer/screens/VolunteerHomeScreen';
 import { useAuthStore } from '@/store/authStore';
 import { brand } from '@/theme';
@@ -33,6 +35,7 @@ function UserHomeScreen() {
   const { data, isLoading, isError, refetch } = useHome();
   const request = useRequestStore((s) => s.request);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const pendingReviews = usePendingReviews();
 
   // A request that's over (completed / cancelled / expired) must not block raising a new one.
   // (Not cleared here — Activity still shows its result until the user taps Done.)
@@ -79,6 +82,15 @@ function UserHomeScreen() {
             accent={brand.teal}
           />
         </View>
+        <PendingReviewBanner
+          reports={pendingReviews.owed}
+          // One to review: straight into the form. Several: the list on Activity.
+          onPress={() =>
+            pendingReviews.owed.length === 1
+              ? router.push(reviewWorkRoute(pendingReviews.owed[0]))
+              : router.push(ROUTES.activity)
+          }
+        />
         {live ? (
           <ActiveRequestCard request={live} onPress={() => router.push(ROUTES.activity)} />
         ) : (

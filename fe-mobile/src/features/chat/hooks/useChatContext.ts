@@ -5,6 +5,9 @@ import { useVolunteerStore } from '@/features/volunteer/store/volunteerStore';
 import { describeRequest, requesterName } from '@/features/volunteer/utils/summary';
 import { useAuthStore } from '@/store/authStore';
 
+import { useChatStore } from '../store/chatStore';
+import { otherSenderNames } from '../utils/chatRows';
+
 export interface ChatContext {
   role: 'requester' | 'volunteer';
   /** We have the request in a store (false right after an app restart, before it's restored). */
@@ -36,6 +39,8 @@ export function useChatContext(requestId: string): ChatContext {
   const isVolunteer = useAuthStore((s) => s.user?.role === 'volunteer');
   const request = useRequestStore((s) => (s.request?.id === requestId ? s.request : null));
   const job = useVolunteerStore((s) => (s.job?.request.id === requestId ? s.job : null));
+  const myId = useAuthStore((s) => s.user?.id);
+  const messages = useChatStore((s) => s.rooms[requestId]?.messages);
   const shortId = requestId.slice(0, 8).toUpperCase();
 
   if (isVolunteer) {
@@ -89,22 +94,28 @@ export function useChatContext(requestId: string): ChatContext {
     };
   }
 
-  const names = request.accepted.map((a) => a.name.split(' ')[0]).filter(Boolean);
-  const count = request.accepted.length;
+  // `accepted` only fills from live socket events, so after a reconnect / restart it can be
+  // empty while a volunteer is already helping. Fall back to who has written in the chat.
+  const fromEvents = request.accepted.map((a) => a.name);
+  const fromChat = otherSenderNames(messages ?? [], myId);
+  const fullNames = fromEvents.length ? fromEvents : fromChat;
+  const names = fullNames.map((n) => n.split(' ')[0]).filter(Boolean);
+  const count = fullNames.length;
+  const assigned = ['accepted', 'in_progress', 'completed'].includes(request.status);
   const peerName =
-    count === 0 ? 'Volunteers' : count === 1 ? request.accepted[0].name : 'Your volunteers';
+    count === 1 ? fullNames[0] : count > 1 ? 'Your volunteers' : assigned ? 'Your volunteer' : 'Volunteers';
   const peerSubtitle =
-    count === 0
-      ? 'Waiting for a volunteer to accept'
-      : count === 1
+    count > 1
+      ? names.join(', ')
+      : count === 1 || assigned
         ? 'Verified volunteer'
-        : names.join(', ');
+        : 'Waiting for a volunteer to accept';
 
   return {
     role: 'requester',
     known: true,
     peerName,
-    peerInitial: count === 1 ? initialOf(request.accepted[0].name) : String(count || 'V'),
+    peerInitial: count === 1 ? initialOf(fullNames[0]) : count > 1 ? String(count) : 'V',
     peerSubtitle,
     isGroup: request.totalVolunteersNeeded > 1 || count > 1,
     cat: getCategory(request.categoryId),

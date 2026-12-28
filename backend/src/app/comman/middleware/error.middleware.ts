@@ -1,5 +1,12 @@
 import type { Request, Response, NextFunction } from "express";
+import multer from "multer";
 import ApiError from "../utils/api.error.js";
+
+const multerMessages: Partial<Record<multer.ErrorCode, string>> = {
+  LIMIT_FILE_SIZE: "Each image must be smaller than 5 MB",
+  LIMIT_FILE_COUNT: "Too many images attached",
+  LIMIT_UNEXPECTED_FILE: "Unexpected file field",
+};
 
 export const errorHandler = (
   err: any,
@@ -11,6 +18,14 @@ export const errorHandler = (
     return res.status(err.statusCode).json({
       success: false,
       message: err.message,
+    });
+  }
+
+  // Upload limits (too many / too large files): client error, not a server crash
+  if (err instanceof multer.MulterError) {
+    return res.status(400).json({
+      success: false,
+      message: multerMessages[err.code] ?? "Could not read the uploaded files",
     });
   }
 

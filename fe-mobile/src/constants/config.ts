@@ -23,6 +23,10 @@ export const SOCKET_EVENTS = {
   requestVolunteerLeft: 'request:volunteer_left',
   requestStarted: 'request:started',
   requestCompleted: 'request:completed',
+  // Server → volunteer: the requester reviewed their work report
+  requestReviewed: 'request:reviewed',
+  // Server → volunteer: a teammate sent the work report for the whole team
+  requestTeamSubmitted: 'request:team_submitted',
   // Request chat (room id = request id)
   chatJoin: 'chat:join',
   chatMessage: 'chat:message',
