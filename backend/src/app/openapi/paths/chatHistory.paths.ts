@@ -22,33 +22,38 @@ const chatActionResponseSchema = (data: z.ZodType) =>
     data,
   });
 
+const chatMessageReplySchema = z.object({
+  id: z.uuid(),
+  senderId: z.uuid().nullable(),
+  senderFirstName: z.string().nullable(),
+  senderLastName: z.string().nullable(),
+  body: z.string(),
+  createdAt: z.iso.datetime(),
+});
+
+const chatMessageSchema = z.object({
+  id: z.uuid(),
+  requestId: z.uuid(),
+  senderId: z.uuid().nullable(),
+  senderFirstName: z.string().nullable(),
+  senderLastName: z.string().nullable(),
+  body: z.string(),
+  replyToMessageId: z.uuid().nullable(),
+  replyTo: chatMessageReplySchema.nullable(),
+  createdAt: z.iso.datetime(),
+});
+
 const chatHistoryResponseSchema = chatActionResponseSchema(
   z.object({
     requestId: z.uuid(),
-    messages: z.array(
-      z.object({
-        id: z.uuid(),
-        requestId: z.uuid(),
-        senderId: z.uuid().nullable(),
-        senderFirstName: z.string().nullable(),
-        senderLastName: z.string().nullable(),
-        body: z.string(),
-        createdAt: z.iso.datetime(),
-      }),
-    ),
+    messages: z.array(chatMessageSchema),
     hasMore: z.boolean(),
     nextBefore: z.iso.datetime().nullable(),
   }),
 );
 
 const sendChatMessageResponseSchema = chatActionResponseSchema(
-  z.object({
-    id: z.uuid(),
-    requestId: z.uuid(),
-    senderId: z.uuid(),
-    body: z.string(),
-    createdAt: z.iso.datetime(),
-  }),
+  chatMessageSchema,
 );
 
 registry.registerPath({
@@ -61,9 +66,11 @@ registry.registerPath({
     "Use `nextBefore` as the `before` query parameter to fetch older messages. " +
     "Live chat uses Socket.IO authenticated with the existing `auth.token`; the room id is the request UUID. " +
     "Events: `chat:join` and `chat:leave` accept `{ requestId }`; `chat:message` accepts " +
-    "`{ requestId, body }` (1-4000 characters). The requester is enrolled on request creation and " +
-    "each volunteer is enrolled and joined on acceptance. A volunteer's `chat:leave` is permanent; " +
-    "completed, cancelled, and expired requests close the room.",
+    "`{ requestId, body, replyToMessageId? }` (1-4000 characters; optional reply to a message in the same chat). " +
+    "Chat access is derived from `requests.requesterId` " +
+    "and non-cancelled `request_assignments`; each volunteer is joined on acceptance. " +
+    "`chat:leave` only leaves the live Socket.IO room temporarily. Permanent removal happens when " +
+    "a volunteer cancels/declines an accepted request; completed, cancelled, and expired requests close the room.",
   security: [{ bearerAuth: [] }],
   request: {
     params: requestIdParamsSchema,
@@ -89,7 +96,8 @@ registry.registerPath({
   summary: "Send a request chat message",
   description:
     "Saves and broadcasts a message to the request chat. Only the requester and accepted volunteers " +
-    "who have not left the chat may send messages. Messages are limited to 4000 characters.",
+    "with non-cancelled assignments may send messages. Messages are limited to 4000 characters. " +
+    "Pass an optional `replyToMessageId` belonging to the same request chat to send a reply.",
   security: [{ bearerAuth: [] }],
   request: {
     params: requestIdParamsSchema,
@@ -97,7 +105,10 @@ registry.registerPath({
       content: {
         "application/json": {
           schema: sendChatMessageSchema,
-          example: { body: "I am on my way." },
+          example: {
+            body: "I am on my way.",
+            replyToMessageId: "550e8400-e29b-41d4-a716-446655440001",
+          },
         },
       },
     },

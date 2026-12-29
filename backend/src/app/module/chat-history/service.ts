@@ -1,16 +1,19 @@
 import {
   and,
   eq,
+  isNotNull,
   isNull,
   lt,
   notInArray,
+  or,
 } from "drizzle-orm/sql/expressions/conditions";
 import { desc } from "drizzle-orm/sql/expressions/select";
+import { alias } from "drizzle-orm/pg-core";
+import { z } from "zod";
 import { db } from "../../../db/index.js";
 import {
   requestAssignments,
   chatMessages,
-  chatParticipants,
   requests,
   users,
 } from "../../../db/schema.js";
@@ -19,73 +22,68 @@ import ApiError from "../../comman/utils/api.error.js";
 import type { User } from "../../comman/utils/jwt.js";
 import type { ChatHistoryQueryInput } from "./dto/chatHistory.dto.js";
 import type { RequestIdParamInput } from "../request/dto/requestIdParam.dto.js";
-import { publishChatMessage } from "../../socket/chat-room.js";
+import {
+  publishChatMessage,
+  type ChatReplyPreview,
+} from "../../socket/chat-room.js";
+
+const replyToMessageIdSchema = z.uuid();
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type DbOrTx = typeof db | Tx;
 
 const ensureActiveChatParticipant = async (
-  tx: Tx,
+  executor: DbOrTx,
   requestId: string,
   requesterId: string,
   userId: string,
 ) => {
-  if (requesterId !== userId) {
-    const [assignment] = await tx
-      .select({ volunteerId: requestAssignments.volunteerId })
-      .from(requestAssignments)
-      .where(
-        and(
-          eq(requestAssignments.requestId, requestId),
-          eq(requestAssignments.volunteerId, userId),
-          isNull(requestAssignments.cancelledAt),
-        ),
-      )
-      .limit(1);
+  if (requesterId === userId) return;
 
-    if (!assignment) {
-      throw ApiError.forbidden(
-        "Only the requester and accepted volunteers can join this chat",
-      );
-    }
-  }
-
-  await tx
-    .insert(chatParticipants)
-    .values({ requestId, userId })
-    .onConflictDoNothing();
-
-  const [participant] = await tx
-    .select({ leftAt: chatParticipants.leftAt })
-    .from(chatParticipants)
+  const [assignment] = await executor
+    .select({ volunteerId: requestAssignments.volunteerId })
+    .from(requestAssignments)
     .where(
       and(
-        eq(chatParticipants.requestId, requestId),
-        eq(chatParticipants.userId, userId),
+        eq(requestAssignments.requestId, requestId),
+        eq(requestAssignments.volunteerId, userId),
+        isNull(requestAssignments.cancelledAt),
       ),
     )
     .limit(1);
 
-  if (!participant || participant.leftAt) {
-    throw ApiError.forbidden("You have left this chat and cannot rejoin");
+  if (!assignment) {
+    throw ApiError.forbidden(
+      "Only the requester and accepted volunteers can participate in this chat",
+    );
   }
 };
 
 export const chatRoomsForUser = withErrorHandling(
   "Get active chat rooms for user",
   async (userId: string) => {
-    const participants = await db
-      .select({ requestId: chatParticipants.requestId })
-      .from(chatParticipants)
-      .innerJoin(requests, eq(requests.id, chatParticipants.requestId))
+    const rooms = await db
+      .select({ requestId: requests.id })
+      .from(requests)
+      .leftJoin(
+        requestAssignments,
+        and(
+          eq(requestAssignments.requestId, requests.id),
+          eq(requestAssignments.volunteerId, userId),
+          isNull(requestAssignments.cancelledAt),
+        ),
+      )
       .where(
         and(
-          eq(chatParticipants.userId, userId),
-          isNull(chatParticipants.leftAt),
           notInArray(requests.status, ["completed", "cancelled", "expired"]),
+          or(
+            eq(requests.requesterId, userId),
+            isNotNull(requestAssignments.volunteerId),
+          ),
         ),
       );
 
-    return participants.map((participant) => participant.requestId);
+    return rooms.map((room) => room.requestId);
   },
 );
 
@@ -119,64 +117,22 @@ export const joinChatRoom = withErrorHandling(
 export const leaveChatRoom = withErrorHandling(
   "Leave request chat",
   async ({ requestId }: RequestIdParamInput, user: User) => {
-    return db.transaction(async (tx) => {
-      const [request] = await tx
-        .select({ requesterId: requests.requesterId })
-        .from(requests)
-        .where(eq(requests.id, requestId))
-        .limit(1);
+    const [request] = await db
+      .select({ requesterId: requests.requesterId })
+      .from(requests)
+      .where(eq(requests.id, requestId))
+      .limit(1);
 
-      if (!request) throw ApiError.notFound("Request not found");
-      if (request.requesterId === user.id) {
-        return { requestId, permanent: false };
-      }
+    if (!request) throw ApiError.notFound("Request not found");
 
-      const [participant] = await tx
-        .select({ leftAt: chatParticipants.leftAt })
-        .from(chatParticipants)
-        .where(
-          and(
-            eq(chatParticipants.requestId, requestId),
-            eq(chatParticipants.userId, user.id),
-          ),
-        )
-        .limit(1);
+    await ensureActiveChatParticipant(
+      db,
+      requestId,
+      request.requesterId,
+      user.id,
+    );
 
-      if (!participant || participant.leftAt) {
-        throw ApiError.forbidden(
-          "You are not an active participant in this chat",
-        );
-      }
-
-      const [assignment] = await tx
-        .select({ volunteerId: requestAssignments.volunteerId })
-        .from(requestAssignments)
-        .where(
-          and(
-            eq(requestAssignments.requestId, requestId),
-            eq(requestAssignments.volunteerId, user.id),
-            isNull(requestAssignments.cancelledAt),
-          ),
-        )
-        .limit(1);
-
-      if (!assignment) {
-        throw ApiError.forbidden("Only accepted volunteers can leave this chat");
-      }
-
-      await tx
-        .update(chatParticipants)
-        .set({ leftAt: new Date() })
-        .where(
-          and(
-            eq(chatParticipants.requestId, requestId),
-            eq(chatParticipants.userId, user.id),
-            isNull(chatParticipants.leftAt),
-          ),
-        );
-
-      return { requestId, permanent: true };
-    });
+    return { requestId, permanent: false };
   },
 );
 
@@ -186,12 +142,22 @@ export const sendChatMessage = withErrorHandling(
     { requestId }: RequestIdParamInput,
     user: User,
     body: unknown,
+    rawReplyToMessageId?: unknown,
   ) => {
     if (typeof body !== "string" || !body.trim() || body.trim().length > 4000) {
       throw ApiError.badRequest("Message must contain 1 to 4000 characters");
     }
 
-    const message = await db.transaction(async (tx) => {
+    let replyToMessageId: string | null = null;
+    if (rawReplyToMessageId !== undefined && rawReplyToMessageId !== null) {
+      const parsedReplyId = replyToMessageIdSchema.safeParse(rawReplyToMessageId);
+      if (!parsedReplyId.success) {
+        throw ApiError.badRequest("A valid replyToMessageId is required");
+      }
+      replyToMessageId = parsedReplyId.data;
+    }
+
+    const { message, replyTo } = await db.transaction(async (tx) => {
       const [request] = await tx
         .select({ requesterId: requests.requesterId, status: requests.status })
         .from(requests)
@@ -210,25 +176,59 @@ export const sendChatMessage = withErrorHandling(
         user.id,
       );
 
+      let replyTo: ChatReplyPreview | null = null;
+      if (replyToMessageId) {
+        const [targetMessage] = await tx
+          .select({
+            id: chatMessages.id,
+            senderId: chatMessages.senderId,
+            senderFirstName: users.firstName,
+            senderLastName: users.lastName,
+            body: chatMessages.body,
+            createdAt: chatMessages.createdAt,
+          })
+          .from(chatMessages)
+          .leftJoin(users, eq(users.id, chatMessages.senderId))
+          .where(
+            and(
+              eq(chatMessages.id, replyToMessageId),
+              eq(chatMessages.requestId, requestId),
+            ),
+          )
+          .limit(1);
+
+        if (!targetMessage) {
+          throw ApiError.notFound("Replied message not found in this chat");
+        }
+        replyTo = targetMessage;
+      }
+
       const [message] = await tx
         .insert(chatMessages)
-        .values({ requestId, senderId: user.id, body: body.trim() })
+        .values({
+          requestId,
+          senderId: user.id,
+          body: body.trim(),
+          replyToMessageId,
+        })
         .returning({
           id: chatMessages.id,
           requestId: chatMessages.requestId,
           senderId: chatMessages.senderId,
           body: chatMessages.body,
+          replyToMessageId: chatMessages.replyToMessageId,
           createdAt: chatMessages.createdAt,
         });
 
       if (!message) throw ApiError.internal("Failed to save chat message");
-      return message;
+      return { message, replyTo };
     });
 
     const fullMessage = {
       ...message,
       senderFirstName: user.firstName,
       senderLastName: user.lastName,
+      replyTo,
     };
     publishChatMessage(fullMessage);
     return fullMessage;
@@ -250,24 +250,31 @@ export const getChatHistory = withErrorHandling(
 
     if (!request) throw ApiError.notFound("Request not found");
 
-    const [participant] = await db
-      .select({ userId: chatParticipants.userId })
-      .from(chatParticipants)
-      .where(
-        and(
-          eq(chatParticipants.requestId, requestId),
-          eq(chatParticipants.userId, user.id),
-          isNull(chatParticipants.leftAt),
-        ),
-      )
-      .limit(1);
+    if (request.requesterId !== user.id) {
+      const [assignment] = await db
+        .select({ volunteerId: requestAssignments.volunteerId })
+        .from(requestAssignments)
+        .where(
+          and(
+            eq(requestAssignments.requestId, requestId),
+            eq(requestAssignments.volunteerId, user.id),
+            isNull(requestAssignments.cancelledAt),
+          ),
+        )
+        .limit(1);
 
-    if (request.requesterId !== user.id && !participant) {
-      throw ApiError.forbidden("You are not a participant in this request chat");
+      if (!assignment) {
+        throw ApiError.forbidden(
+          "You are not a participant in this request chat",
+        );
+      }
     }
 
     const conditions = [eq(chatMessages.requestId, requestId)];
     if (before) conditions.push(lt(chatMessages.createdAt, new Date(before)));
+
+    const replyMessages = alias(chatMessages, "reply_messages");
+    const replyUsers = alias(users, "reply_users");
 
     const rows = await db
       .select({
@@ -277,16 +284,54 @@ export const getChatHistory = withErrorHandling(
         senderFirstName: users.firstName,
         senderLastName: users.lastName,
         body: chatMessages.body,
+        replyToMessageId: chatMessages.replyToMessageId,
+        replyToId: replyMessages.id,
+        replyToSenderId: replyMessages.senderId,
+        replyToSenderFirstName: replyUsers.firstName,
+        replyToSenderLastName: replyUsers.lastName,
+        replyToBody: replyMessages.body,
+        replyToCreatedAt: replyMessages.createdAt,
         createdAt: chatMessages.createdAt,
       })
       .from(chatMessages)
       .leftJoin(users, eq(users.id, chatMessages.senderId))
+      .leftJoin(
+        replyMessages,
+        eq(replyMessages.id, chatMessages.replyToMessageId),
+      )
+      .leftJoin(replyUsers, eq(replyUsers.id, replyMessages.senderId))
       .where(and(...conditions))
       .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
       .limit(limit + 1);
 
     const hasMore = rows.length > limit;
-    const messages = rows.slice(0, limit).reverse();
+    const messages = rows
+      .slice(0, limit)
+      .reverse()
+      .map(
+        ({
+          replyToId,
+          replyToSenderId,
+          replyToSenderFirstName,
+          replyToSenderLastName,
+          replyToBody,
+          replyToCreatedAt,
+          ...message
+        }) => ({
+          ...message,
+          replyTo:
+            replyToId && replyToBody !== null && replyToCreatedAt !== null
+              ? {
+                  id: replyToId,
+                  senderId: replyToSenderId,
+                  senderFirstName: replyToSenderFirstName,
+                  senderLastName: replyToSenderLastName,
+                  body: replyToBody,
+                  createdAt: replyToCreatedAt,
+                }
+              : null,
+        }),
+      );
 
     return {
       requestId,

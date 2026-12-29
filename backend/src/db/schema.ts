@@ -12,6 +12,7 @@ import {
   doublePrecision,
   integer,
   primaryKey,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import {
   bloodGroupValues,
@@ -297,26 +298,6 @@ export const requestAssignments = pgTable(
   ],
 );
 
-export const chatParticipants = pgTable(
-  "chat_participants",
-  {
-    requestId: uuid("request_id")
-      .notNull()
-      .references(() => requests.id, { onDelete: "cascade" }),
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    joinedAt: timestamp("joined_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    leftAt: timestamp("left_at", { withTimezone: true }), // volunteer cancel kare to set hoga
-  },
-  (t) => [
-    primaryKey({ columns: [t.requestId, t.userId] }),
-    index("chat_participants_user_idx").on(t.userId),
-  ],
-);
-
 export const chatMessages = pgTable(
   "chat_messages",
   {
@@ -327,6 +308,10 @@ export const chatMessages = pgTable(
     senderId: uuid("sender_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    replyToMessageId: uuid("reply_to_message_id").references(
+      (): AnyPgColumn => chatMessages.id,
+      { onDelete: "set null" },
+    ),
     body: text("body").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

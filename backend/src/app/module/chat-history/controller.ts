@@ -15,10 +15,12 @@ export const getChatHistory = async (req: Request, res: Response) => {
 };
 
 export const sendChatMessage = async (req: Request, res: Response) => {
+  const { body, replyToMessageId } = req.body as SendChatMessageInput;
   const message = await chatHistoryService.sendChatMessage(
     req.validatedParams as RequestIdParamInput,
     req.user,
-    (req.body as SendChatMessageInput).body,
+    body,
+    replyToMessageId,
   );
   return ApiResponse.created(res, "Chat message sent successfully", message);
 };
