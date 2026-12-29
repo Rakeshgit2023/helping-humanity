@@ -110,6 +110,10 @@ export const initChatSocket = (io: Server): void => {
           payload && typeof payload === "object" && "body" in payload
             ? payload.body
             : undefined;
+        const replyToMessageId =
+          payload && typeof payload === "object" && "replyToMessageId" in payload
+            ? payload.replyToMessageId
+            : undefined;
         console.log(
           `[Chat Socket] 📩 'chat:message' incoming from ${user?.firstName} (${user?.id}) for Room: ${requestId}`,
         );
@@ -117,6 +121,7 @@ export const initChatSocket = (io: Server): void => {
           { requestId },
           user,
           body,
+          replyToMessageId,
         );
         respondToChatEvent(socket, ack, undefined, message);
       } catch (error) {

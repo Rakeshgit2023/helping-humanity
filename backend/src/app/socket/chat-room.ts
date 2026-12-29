@@ -1,5 +1,14 @@
 import type { Server } from "socket.io";
 
+export type ChatReplyPreview = {
+  id: string;
+  senderId: string | null;
+  senderFirstName: string | null;
+  senderLastName: string | null;
+  body: string;
+  createdAt: Date;
+};
+
 export type ChatMessage = {
   id: string;
   requestId: string;
@@ -7,6 +16,8 @@ export type ChatMessage = {
   senderFirstName?: string | null;
   senderLastName?: string | null;
   body: string;
+  replyToMessageId: string | null;
+  replyTo: ChatReplyPreview | null;
   createdAt: Date;
 };
 

@@ -946,7 +946,6 @@ import {
 } from "drizzle-orm/sql/expressions/conditions";
 import { db } from "../../../db/index.js";
 import {
-  chatParticipants,
   requestAssignments,
   requestBroadcasts,
   requestPhotos,
@@ -972,6 +971,7 @@ import { emitEvents, type SocketEvent } from "../../socket/emit.js";
 import {
   closeRequestChat,
   joinUserToRequestChat,
+  removeUserFromRequestChat,
 } from "../../socket/chat-room.js";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -1219,14 +1219,6 @@ export const createRequest = withErrorHandling(
             })),
           );
         }
-
-        await tx
-          .insert(chatParticipants)
-          .values({
-            requestId: newRequest.id,
-            userId: id,
-          })
-          .onConflictDoNothing();
 
         return newRequest;
       });
@@ -1538,14 +1530,6 @@ export const acceptRequest = withErrorHandling(
             eq(requestBroadcasts.volunteerId, user.id),
           ),
         );
-
-      await tx
-        .insert(chatParticipants)
-        .values({
-          requestId,
-          userId: user.id,
-        })
-        .onConflictDoNothing();
 
       // 7. Sab slots bhar gaye to request "accepted", baaki broadcasts "expired"
       const nowTaken = taken + 1;
@@ -1904,17 +1888,6 @@ export const declineRequest = withErrorHandling(
           ),
         );
 
-      await tx
-        .update(chatParticipants)
-        .set({ leftAt: now })
-        .where(
-          and(
-            eq(chatParticipants.requestId, requestId),
-            eq(chatParticipants.userId, user.id),
-            isNull(chatParticipants.leftAt),
-          ),
-        );
-
       // Active / done assignments gino (cancel update ho chuka hai)
       const [activeRow] = await tx
         .select({ active: count() })
@@ -2011,7 +1984,11 @@ export const declineRequest = withErrorHandling(
       };
     });
     emitEvents(events);
-    if (closeChat) await closeRequestChat(requestId);
+    if (closeChat) {
+      await closeRequestChat(requestId);
+    } else if (result.action === "cancelled") {
+      await removeUserFromRequestChat(user.id, requestId);
+    }
     return result;
   },
 );
