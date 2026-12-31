@@ -34,7 +34,13 @@ export function ActiveRequestCard({
     >
       <View className="flex-row items-center justify-between gap-2">
         <Text className="flex-1 text-base font-bold text-white">{title}</Text>
-        <StatusPill status={request.status} />
+        <StatusPill
+              status={
+                request.status === 'in_progress' && request.accepted.some((a) => a.state === 'arrived')
+                  ? 'arrived'
+                  : request.status
+              }
+            />
       </View>
       <Text className="mt-2 text-sm text-white/80">{STATUS_LINE[request.status]}</Text>
       <View className="mt-2 flex-row items-center gap-1">

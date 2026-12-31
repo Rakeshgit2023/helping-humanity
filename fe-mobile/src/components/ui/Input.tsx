@@ -16,13 +16,13 @@ export const Input = forwardRef<TextInputRef, InputProps>(function Input(
   return (
     <View className="w-full">
       {label ? (
-        <Text className="mb-1.5 text-sm font-medium text-gray-700 dark:text-gray-300">{label}</Text>
+        <Text className="mb-1.5 text-sm font-medium text-gray-700">{label}</Text>
       ) : null}
       <TextInput
         ref={ref}
         placeholderTextColor="#9CA3AF"
-        className={`rounded-xl border px-4 py-3.5 text-base text-gray-900 dark:text-white bg-white dark:bg-gray-800 ${
-          error ? 'border-red-500' : 'border-gray-200 dark:border-gray-700'
+        className={`rounded-xl border px-4 py-3.5 text-base text-gray-900 bg-white ${
+          error ? 'border-red-500' : 'border-gray-200'
         } ${className}`}
         {...rest}
       />

@@ -56,6 +56,19 @@ export const socketClient = {
   },
 
   /**
+   * Emit and wait for the server's ack. Resolves null when the socket is offline
+   * or the server doesn't answer within `timeoutMs` — callers fall back to REST.
+   */
+  emitWithAck<T>(event: string, payload: unknown, timeoutMs = 8_000): Promise<T | null> {
+    if (!socket?.connected) return Promise.resolve(null);
+    return socket
+      .timeout(timeoutMs)
+      .emitWithAck(event, payload)
+      .then((res: T) => res)
+      .catch(() => null);
+  },
+
+  /**
    * Emit, connecting first if needed. Used by the background location task,
    * which can run while the app is closed and no socket is open yet.
    * Resolves false if the socket couldn't connect within `timeoutMs`.

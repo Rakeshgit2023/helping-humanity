@@ -1,5 +1,6 @@
-import { clearLastNotificationResponse, useLastNotificationResponse } from 'expo-notifications';
 import { useEffect } from 'react';
+
+import { clearNotificationTap, useNotificationTap } from '@/hooks/useNotificationTap';
 
 import { useVolunteerStore } from '../store/volunteerStore';
 
@@ -8,12 +9,12 @@ import { useVolunteerStore } from '../store/volunteerStore';
  * background): load the pending list and open that request's pop-up, ready to accept.
  */
 export function useOpenRequestFromNotification(enabled: boolean) {
-  const response = useLastNotificationResponse();
+  const response = useNotificationTap();
   const requestId = response?.notification.request.content.data?.requestId;
 
   useEffect(() => {
     if (!enabled || typeof requestId !== 'string') return;
-    clearLastNotificationResponse(); // handle each tap once
+    clearNotificationTap(); // handle each tap once
     const store = useVolunteerStore.getState();
     void store.sync().finally(() => {
       const { incoming } = useVolunteerStore.getState();

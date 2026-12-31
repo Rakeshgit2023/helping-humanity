@@ -10,7 +10,7 @@ export function Loading({ label, fullscreen = true }: LoadingProps) {
     <View className={`items-center justify-center ${fullscreen ? 'flex-1' : 'py-8'}`}>
       <ActivityIndicator size="large" color="#000000" />
       {label ? (
-        <Text className="mt-3 text-sm text-gray-500 dark:text-gray-400">{label}</Text>
+        <Text className="mt-3 text-sm text-gray-500">{label}</Text>
       ) : null}
     </View>
   );

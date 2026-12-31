@@ -8,7 +8,7 @@ interface HeaderProps {
 export function Header({ title, right }: HeaderProps) {
   return (
     <View className="flex-row items-center justify-between py-3">
-      <Text className="text-2xl font-bold text-gray-900 dark:text-white">{title}</Text>
+      <Text className="text-2xl font-bold text-ink">{title}</Text>
       {right}
     </View>
   );

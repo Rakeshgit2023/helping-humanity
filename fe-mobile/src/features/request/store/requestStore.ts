@@ -41,6 +41,8 @@ interface RequestState {
   onAccepted: (e: AcceptedEvent) => void;
   onVolunteerLeft: (e: VolunteerLeftEvent) => void;
   onStarted: (e: StartedEvent) => void;
+  /** A volunteer tapped "I've arrived" (live-only event). */
+  onArrived: (requestId: string, volunteerId: string) => void;
   onCompleted: (e: CompletedEvent) => void;
 }
 
@@ -203,6 +205,13 @@ export const useRequestStore = create<RequestState>((set, get) => ({
       ...r,
       status: e.status,
       accepted: setVolunteerState(r.accepted, e.volunteerId, 'started'),
+    })),
+
+  onArrived: (requestId, volunteerId) =>
+    updateIfCurrent(requestId, (r) => ({
+      ...r,
+      // Never step back from "done".
+      accepted: r.accepted.map((v) => (v.id === volunteerId && v.state !== 'done' ? { ...v, state: 'arrived' } : v)),
     })),
 
   onCompleted: (e) =>

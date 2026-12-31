@@ -9,6 +9,8 @@ export const STORAGE_KEYS = {
   user: 'auth.user',
   /** Request ids a "new request" notification was already shown for (so it rings once). */
   alertedRequests: 'alerts.notifiedRequests',
+  /** Jobs this volunteer tapped "I've arrived" on (live-only on the server, so kept here). */
+  arrivedJobs: 'volunteer.arrivedJobs',
 } as const;
 
 export const SOCKET_EVENTS = {
@@ -23,6 +25,9 @@ export const SOCKET_EVENTS = {
   requestVolunteerLeft: 'request:volunteer_left',
   requestStarted: 'request:started',
   requestCompleted: 'request:completed',
+  // Both ways, live only (not stored on the server)
+  requestArrived: 'request:arrived',
+  requestArrivalCheck: 'request:arrival_check',
 } as const;
 
 export const LOCATION_TRACKING = {
