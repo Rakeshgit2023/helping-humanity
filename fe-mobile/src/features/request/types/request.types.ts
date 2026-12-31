@@ -55,7 +55,7 @@ export interface HelpRequest extends RequestDraft {
 export interface AcceptedVolunteer {
   id: string;
   name: string;
-  state: 'accepted' | 'started' | 'done';
+  state: 'accepted' | 'started' | 'arrived' | 'done';
 }
 
 export interface NearbyVolunteer {

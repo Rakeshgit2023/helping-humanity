@@ -29,7 +29,8 @@ export default function RootLayout() {
 
   return (
     <AppProviders>
-      <StatusBar style="auto" />
+      {/* The app is light-only: dark icons on the light paper background, even in system dark mode. */}
+      <StatusBar style="dark" />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(protected)" />

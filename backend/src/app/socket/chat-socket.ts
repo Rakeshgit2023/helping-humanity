@@ -65,6 +65,11 @@ export const initChatSocket = (io: Server): void => {
           requestId,
           userId: user.id,
         });
+        socket.to(requestId).emit("chat:presence", {
+          requestId,
+          userId: user.id,
+          online: true,
+        });
         console.log(
           `[Chat Socket] ✅ User ${user?.firstName} (${user?.id}) joined Room: ${requestId}`,
         );
@@ -133,6 +138,106 @@ export const initChatSocket = (io: Server): void => {
       }
     });
 
+    // "Is typing…" — relayed to the rest of the room only, never stored. Fire-and-forget:
+    // the sender re-sends `typing: true` every few seconds while typing, and clients
+    // drop a typist they haven't heard from, so a lost `false` can't stick.
+    socket.on("chat:typing", (payload: unknown) => {
+      let requestId: string;
+      try {
+        requestId = getRequestId(payload);
+      } catch {
+        return;
+      }
+      // Only someone already in this request's chat room may type in it.
+      if (!socket.rooms.has(requestId)) return;
+      const typing =
+        !!payload &&
+        typeof payload === "object" &&
+        "typing" in payload &&
+        payload.typing === true;
+      socket.to(requestId).emit("chat:typing", {
+        requestId,
+        userId: user.id,
+        firstName: user.firstName ?? null,
+        typing,
+      });
+    });
+
+    // "I've arrived" — live only, never stored (no schema change). Relayed inside the
+    // request's room, which holds exactly the requester and the assigned volunteers.
+    socket.on("request:arrived", (payload: unknown) => {
+      let requestId: string;
+      try {
+        requestId = getRequestId(payload);
+      } catch {
+        return;
+      }
+      if (!socket.rooms.has(requestId)) return;
+      socket.to(requestId).emit("request:arrived", {
+        requestId,
+        volunteerId: user.id,
+      });
+    });
+
+    // The requester's app (re)opened and lost the live state: volunteers who have
+    // arrived answer by sending "request:arrived" again.
+    socket.on("request:arrival_check", (payload: unknown) => {
+      let requestId: string;
+      try {
+        requestId = getRequestId(payload);
+      } catch {
+        return;
+      }
+      if (!socket.rooms.has(requestId)) return;
+      socket.to(requestId).emit("request:arrival_check", { requestId });
+    });
+
+    // "Online" in a chat = this user has the app connected. Everyone in a request's chat
+    // is auto-joined to its room on connect (below), so the room's sockets are who's online.
+    socket.on("chat:presence", async (payload: unknown, ack?: ChatAck) => {
+      try {
+        const requestId = getRequestId(payload);
+        if (!socket.rooms.has(requestId)) {
+          throw ApiError.forbidden("You are not part of this chat");
+        }
+        const sockets = await io.in(requestId).fetchSockets();
+        const online = [
+          ...new Set(
+            sockets
+              .map((s) => (s.data.user as { id?: string } | undefined)?.id)
+              .filter((id): id is string => !!id && id !== user.id),
+          ),
+        ];
+        respondToChatEvent(socket, ack, undefined, { requestId, online });
+      } catch (error) {
+        respondToChatEvent(socket, ack, error);
+      }
+    });
+
+    // Rooms are already emptied by "disconnect", so note the chat rooms while leaving.
+    let leavingRooms: string[] = [];
+    socket.on("disconnecting", () => {
+      leavingRooms = [...socket.rooms].filter(
+        (r) => r !== socket.id && r !== user.id && r !== `user:${user.id}`,
+      );
+    });
+    socket.on("disconnect", () => {
+      void (async () => {
+        // Still online on another device/tab: say nothing.
+        const others = await io.in(`user:${user.id}`).fetchSockets();
+        if (others.length > 0) return;
+        for (const requestId of leavingRooms) {
+          io.to(requestId).emit("chat:presence", {
+            requestId,
+            userId: user.id,
+            online: false,
+          });
+        }
+      })().catch((error: unknown) => {
+        console.error("Unable to broadcast offline presence:", error);
+      });
+    });
+
     void (async () => {
       await socket.join(`user:${user.id}`);
       const requestIds = await chatService.chatRoomsForUser(user.id);
@@ -143,6 +248,13 @@ export const initChatSocket = (io: Server): void => {
         );
       }
       await socket.join(requestIds);
+      for (const requestId of requestIds) {
+        socket.to(requestId).emit("chat:presence", {
+          requestId,
+          userId: user.id,
+          online: true,
+        });
+      }
     })().catch((error: unknown) => {
       console.error("Unable to join user's active chat rooms:", error);
       socket.emit("chat:error", { message: "Unable to load active chat rooms" });

@@ -243,7 +243,7 @@ export const getChatHistory = withErrorHandling(
     user: User,
   ) => {
     const [request] = await db
-      .select({ requesterId: requests.requesterId })
+      .select({ requesterId: requests.requesterId, status: requests.status })
       .from(requests)
       .where(eq(requests.id, requestId))
       .limit(1);
@@ -336,6 +336,8 @@ export const getChatHistory = withErrorHandling(
     return {
       requestId,
       messages,
+      // Read-only once the request is over: lets a chat opened later show as closed at once.
+      closed: ["completed", "cancelled", "expired"].includes(request.status),
       hasMore,
       nextBefore: hasMore ? messages[0]?.createdAt.toISOString() ?? null : null,
     };

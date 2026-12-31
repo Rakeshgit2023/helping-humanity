@@ -1,10 +1,13 @@
 import { isAxiosError } from 'axios';
 import { create } from 'zustand';
 
+import { SOCKET_EVENTS, STORAGE_KEYS } from '@/constants/config';
 import { getCurrentCoords } from '@/features/location/services/getCurrentCoords';
 import type { CancelReason } from '@/features/request/constants/cancelReasons';
 import { requestService } from '@/features/request/services/request.service';
 import type { RequestSummary } from '@/features/request/types/events.types';
+import { socketClient } from '@/services/socket/socket.client';
+import { secureStorage } from '@/services/storage/secureStorage';
 import { toAppError } from '@/utils/errorHandler';
 
 import { requesterName } from '../utils/summary';
@@ -69,10 +72,20 @@ interface VolunteerState {
   closePopup: () => void;
   accept: (requestId: string) => Promise<boolean>;
   decline: (requestId: string) => Promise<void>;
-  start: () => Promise<void>;
-  complete: () => Promise<void>;
+  /** True when it went through (false: see `error`). */
+  start: () => Promise<boolean>;
+  complete: () => Promise<boolean>;
   dropOut: (reason?: CancelReason) => Promise<boolean>;
   clearJob: () => void;
+  /**
+   * Jobs the volunteer said "I've arrived" on. The server doesn't store arrival (live
+   * only), so it's kept on the phone and re-announced when the requester asks.
+   */
+  arrivedIds: string[];
+  /** "I've arrived": tell the requester live, and remember it on this phone. */
+  markArrived: () => void;
+  /** Say "arrived" again (requester's app reopened / reconnected). */
+  reannounceArrival: (requestId: string) => void;
   clearMessages: () => void;
   dismissEndedJob: () => void;
   reset: () => void;
@@ -339,8 +352,8 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
 
     start: async () => {
       const { job } = get();
-      if (!job) return;
-      await run('start', job.request.id, async () => {
+      if (!job) return false;
+      return run('start', job.request.id, async () => {
         await requestService.start(job.request.id);
         // The requester may have cancelled while the call was in flight.
         const current = get().job;
@@ -352,8 +365,8 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
 
     complete: async () => {
       const { job } = get();
-      if (!job) return;
-      await run('complete', job.request.id, async () => {
+      if (!job) return false;
+      return run('complete', job.request.id, async () => {
         await requestService.complete(job.request.id);
         const current = get().job;
         if (current?.request.id === job.request.id) set({ job: { ...current, status: 'completed' } });
@@ -370,6 +383,22 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
     },
 
     clearJob: () => set({ job: null, error: null }),
+
+    arrivedIds: [],
+    markArrived: () => {
+      const { job, arrivedIds } = get();
+      if (!job || job.status !== 'in_progress') return;
+      const id = job.request.id;
+      const next = [id, ...arrivedIds.filter((x) => x !== id)].slice(0, 20);
+      set({ arrivedIds: next });
+      void secureStorage.setItem(STORAGE_KEYS.arrivedJobs, JSON.stringify(next)).catch(() => {});
+      socketClient.emit(SOCKET_EVENTS.requestArrived, { requestId: id });
+    },
+    reannounceArrival: (requestId) => {
+      const { job, arrivedIds } = get();
+      if (job?.request.id !== requestId || job.status !== 'in_progress') return;
+      if (arrivedIds.includes(requestId)) socketClient.emit(SOCKET_EVENTS.requestArrived, { requestId });
+    },
     clearMessages: () => set({ error: null, notice: null }),
     dismissEndedJob: () => {
       set({ endedJob: null });
@@ -412,3 +441,12 @@ export const useVolunteerStore = create<VolunteerState>((set, get) => {
     },
   };
 });
+
+// Arrival is remembered on the phone (see arrivedIds): load it once at start-up.
+void secureStorage
+  .getItem(STORAGE_KEYS.arrivedJobs)
+  .then((raw) => {
+    const ids: unknown = JSON.parse(raw ?? '[]');
+    if (Array.isArray(ids)) useVolunteerStore.setState({ arrivedIds: ids.filter((x) => typeof x === 'string') });
+  })
+  .catch(() => {});

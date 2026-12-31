@@ -1,6 +1,7 @@
 import { Redirect, Stack } from 'expo-router';
 
 import { Loading } from '@/components/ui/Loading';
+import { useChatNotifications } from '@/features/chat/hooks/useChatNotifications';
 import { useLocationSharing } from '@/features/location/hooks/useLocationSharing';
 import { useRequestEvents } from '@/features/request/hooks/useRequestEvents';
 import { useRequestStatusPoll } from '@/features/request/hooks/useRequestStatusPoll';
@@ -8,6 +9,7 @@ import { IncomingRequestPopup } from '@/features/volunteer/components/IncomingRe
 import { JobEndedPopup } from '@/features/volunteer/components/JobEndedPopup';
 import { useIncomingFeed } from '@/features/volunteer/hooks/useIncomingFeed';
 import { useOpenRequestFromNotification } from '@/features/volunteer/hooks/useOpenRequestFromNotification';
+import { useOpenRouteFromNotification } from '@/hooks/useOpenRouteFromNotification';
 import { useAuthStore } from '@/store/authStore';
 import { brand } from '@/theme';
 
@@ -23,7 +25,9 @@ export default function ProtectedLayout() {
   useRequestEvents();
   useIncomingFeed();
   useRequestStatusPoll();
+  useChatNotifications();
   useOpenRequestFromNotification(status === 'authenticated' && isVolunteer);
+  useOpenRouteFromNotification(status === 'authenticated');
 
   if (status === 'idle' || status === 'loading') {
     return <Loading />;
@@ -46,10 +50,12 @@ export default function ProtectedLayout() {
         <Stack.Screen name="request/form" />
         {/* Search keeps running in the background, so no swipe-back away from it by accident */}
         <Stack.Screen name="request/flow" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="chat/[requestId]" />
       </Stack>
       {/* Volunteers: "new request nearby" / "request cancelled" pop over whatever tab is open */}
       {isVolunteer && <IncomingRequestPopup />}
       {isVolunteer && <JobEndedPopup />}
+      {/* Everyone: chat messages, request updates and action results drop in from the top */}
     </>
   );
 }

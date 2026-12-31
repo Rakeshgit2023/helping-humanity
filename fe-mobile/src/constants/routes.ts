@@ -12,4 +12,8 @@ export const ROUTES = {
 export const requestFormRoute = (category: string) =>
   ({ pathname: '/(protected)/request/form', params: { category } }) as const;
 
+/** Request chat. `title` is shown in the header until the screen knows better. */
+export const chatRoute = (requestId: string, title?: string) =>
+  ({ pathname: '/(protected)/chat/[requestId]', params: { requestId, title: title ?? '' } }) as const;
+
 export type AppRoute = (typeof ROUTES)[keyof typeof ROUTES];

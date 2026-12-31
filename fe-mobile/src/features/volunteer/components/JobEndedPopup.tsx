@@ -1,21 +1,23 @@
-import { XCircle } from 'lucide-react-native';
+import { router } from 'expo-router';
+import { Search, XCircle } from 'lucide-react-native';
 import { Modal, Pressable, Text, View } from 'react-native';
 
 import { ActionButton } from '@/components/ui/ActionButton';
+import { ROUTES } from '@/constants/routes';
 import { brand } from '@/theme';
 
 import { useVolunteerStore, type EndedJob } from '../store/volunteerStore';
 
 const HEADLINE: Record<EndedJob['kind'], string> = {
   cancelled: 'Request cancelled',
-  expired: 'Request expired',
-  removed: 'Request no longer available',
+  expired: 'This request expired',
+  removed: 'You’re no longer on this request',
 };
 
 function message(e: EndedJob) {
-  if (e.kind === 'cancelled') return `${e.who} cancelled this request`;
-  if (e.kind === 'expired') return 'This request expired';
-  return 'You are no longer assigned to this request';
+  if (e.kind === 'cancelled') return `${e.who} cancelled it, so there’s no need to go. Thanks for being ready to help.`;
+  if (e.kind === 'expired') return 'It ran out of time before help could start. No need to go.';
+  return 'This request doesn’t need you any more, so there’s no need to go.';
 }
 
 /**
@@ -28,6 +30,11 @@ export function JobEndedPopup() {
   const dismiss = useVolunteerStore((s) => s.dismissEndedJob);
 
   if (!ended) return null;
+
+  const findOthers = () => {
+    dismiss();
+    router.navigate(ROUTES.home);
+  };
 
   return (
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={dismiss}>
@@ -44,14 +51,19 @@ export function JobEndedPopup() {
           <Text className="mt-3 text-center text-lg font-extrabold text-ink" accessibilityRole="header">
             {HEADLINE[ended.kind]}
           </Text>
-          <Text className="mt-1.5 text-center text-sm text-ink-soft">
-            {message(ended)}{' '}
-            <Text className="font-bold text-ink">
-              [{ended.title} - #{ended.shortId}]
+          <Text className="mt-1.5 text-center text-sm leading-5 text-ink-soft">{message(ended)}</Text>
+
+          {/* Which request, so a volunteer with a busy day isn't left guessing. */}
+          <View className="mt-4 w-full flex-row items-center gap-2 rounded-2xl bg-paper px-3 py-2.5">
+            <Text className="flex-1 text-sm font-semibold text-ink" numberOfLines={2}>
+              {ended.title}
             </Text>
-          </Text>
-          <View className="mt-5 w-full">
-            <ActionButton label="OK" size="lg" onPress={dismiss} />
+            <Text className="text-xs font-bold text-ink-soft">#{ended.shortId}</Text>
+          </View>
+
+          <View className="mt-5 w-full gap-1">
+            <ActionButton label="Find others to help" icon={Search} size="lg" onPress={findOthers} />
+            <ActionButton label="Close" variant="ghost" onPress={dismiss} />
           </View>
         </Pressable>
       </Pressable>

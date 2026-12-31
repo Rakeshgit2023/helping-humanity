@@ -12,17 +12,17 @@ interface ButtonProps extends PropsWithChildren {
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
-  primary: 'bg-black dark:bg-white active:opacity-80',
-  secondary: 'bg-gray-100 dark:bg-gray-800 active:opacity-80',
+  primary: 'bg-black active:opacity-80',
+  secondary: 'bg-gray-100 active:opacity-80',
   danger: 'bg-red-600 active:opacity-80',
   ghost: 'bg-transparent active:opacity-60',
 };
 
 const textVariantClasses: Record<ButtonVariant, string> = {
-  primary: 'text-white dark:text-black',
-  secondary: 'text-gray-900 dark:text-white',
+  primary: 'text-white',
+  secondary: 'text-gray-900',
   danger: 'text-white',
-  ghost: 'text-gray-900 dark:text-white',
+  ghost: 'text-gray-900',
 };
 
 export function Button({

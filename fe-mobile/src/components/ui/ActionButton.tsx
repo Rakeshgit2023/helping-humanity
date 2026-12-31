@@ -4,6 +4,8 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-na
 
 import { brand } from '@/theme';
 
+import { CountBadge } from './CountBadge';
+
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 const VARIANTS = {
@@ -11,6 +13,8 @@ const VARIANTS = {
   primary: { bg: brand.teal, fg: '#FFFFFF', border: brand.teal, raised: true },
   success: { bg: brand.leaf, fg: '#FFFFFF', border: brand.leaf, raised: true },
   danger: { bg: brand.clay, fg: '#FFFFFF', border: brand.clay, raised: true },
+  /** Orange: the "on the way" stage (e.g. "I've arrived"). */
+  warning: { bg: '#C2410C', fg: '#FFFFFF', border: '#C2410C', raised: true },
   /** Tinted: useful, but not the main step. */
   primarySoft: { bg: brand.tealSoft, fg: brand.teal, border: brand.tealSoft, raised: false },
   successSoft: { bg: brand.leafSoft, fg: brand.leaf, border: brand.leafSoft, raised: false },
@@ -20,11 +24,19 @@ const VARIANTS = {
   ghost: { bg: 'transparent', fg: brand.inkSoft, border: 'transparent', raised: false },
 } as const;
 
+const SIZES = {
+  sm: { height: 42, radius: 13, padX: 14, icon: 17, font: 14 },
+  md: { height: 48, radius: 15, padX: 16, icon: 18, font: 15 },
+  lg: { height: 54, radius: 16, padX: 18, icon: 20, font: 16 },
+} as const;
+
 interface ActionButtonProps {
   label: string;
   onPress: () => void;
   variant?: keyof typeof VARIANTS;
-  size?: 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg';
+  /** Square button with just the icon. `label` is still read out by screen readers. */
+  iconOnly?: boolean;
   icon?: LucideIcon;
   loading?: boolean;
   /** Shown next to the spinner, e.g. "Accepting…". */
@@ -32,6 +44,10 @@ interface ActionButtonProps {
   disabled?: boolean;
   /** Share of the width when placed in a row. Leave out to fill a column. */
   flex?: number;
+  /** Small red count in the corner (e.g. unread messages). Hidden when 0. */
+  badge?: number;
+  /** Fully rounded ends (a circle when iconOnly). */
+  pill?: boolean;
 }
 
 /** Accept / Start / Complete / Cancel: the app's main action buttons. */
@@ -40,16 +56,19 @@ export function ActionButton({
   onPress,
   variant = 'primary',
   size = 'md',
+  iconOnly = false,
   icon: Icon,
   loading = false,
   loadingLabel,
   disabled = false,
   flex,
+  badge = 0,
+  pill = false,
 }: ActionButtonProps) {
   const v = VARIANTS[variant];
   const locked = disabled || loading;
   const faded = disabled && !loading;
-  const large = size === 'lg';
+  const dims = SIZES[size];
 
   const scale = useSharedValue(1);
   const pressStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -57,7 +76,7 @@ export function ActionButton({
     scale.set(withSpring(value, { damping: 18, stiffness: 320 }));
   };
 
-  const text = loading ? loadingLabel : label;
+  const text = iconOnly ? null : loading ? loadingLabel : label;
 
   return (
     <AnimatedPressable
@@ -66,13 +85,16 @@ export function ActionButton({
       onPressOut={() => springTo(1)}
       disabled={locked}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={badge > 0 ? `${label}, ${badge} new` : label}
       accessibilityState={{ disabled: locked, busy: loading }}
       style={[
         styles.base,
         {
           flex,
-          minHeight: large ? 56 : 48,
+          minHeight: dims.height,
+          borderRadius: pill ? dims.height / 2 : dims.radius,
+          paddingHorizontal: iconOnly ? 0 : dims.padX,
+          ...(iconOnly && { width: dims.height }),
           backgroundColor: v.bg,
           borderColor: v.border,
           opacity: faded ? 0.45 : 1,
@@ -84,13 +106,14 @@ export function ActionButton({
       {loading ? (
         <ActivityIndicator size="small" color={v.fg} />
       ) : (
-        Icon && <Icon size={large ? 20 : 18} color={v.fg} strokeWidth={2.4} />
+        Icon && <Icon size={dims.icon} color={v.fg} strokeWidth={2.4} />
       )}
       {!!text && (
-        <Text numberOfLines={1} style={[styles.label, { color: v.fg, fontSize: large ? 17 : 15 }]}>
+        <Text numberOfLines={1} style={[styles.label, { color: v.fg, fontSize: dims.font }]}>
           {text}
         </Text>
       )}
+      <CountBadge count={badge} style={styles.badge} />
     </AnimatedPressable>
   );
 }
@@ -100,9 +123,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    borderRadius: 16,
+    gap: 7,
     borderWidth: 1,
   },
   raised: {
@@ -112,4 +133,5 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   label: { fontWeight: '700', flexShrink: 1 },
+  badge: { top: -6, right: -6 },
 });
